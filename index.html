@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>retroVideoPortal | 0.0.1</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#008080;color:#171717;font:15px Tahoma,Verdana,Arial,sans-serif}button,input,select{font:inherit}button,input,select{padding:7px 10px;border:2px solid;border-color:#fff #555 #555 #fff;background:#d4d0c8;color:#111}input,select{background:white;border-color:#777 #fff #fff #777;max-width:100%}button{cursor:pointer}button:active{border-color:#555 #fff #fff #555}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #0055c9;outline-offset:2px}button:disabled{color:#666;cursor:not-allowed}a{color:navy}.window{max-width:1180px;margin:24px auto;background:#c0c0c0;border:3px outset #ddd;box-shadow:5px 5px #004a4a;padding:3px}.titlebar{background:linear-gradient(90deg,navy,#1265ad);color:white;padding:8px;display:flex;justify-content:space-between;font-weight:bold}.menu{display:flex;flex-wrap:wrap;gap:4px;padding:8px;border-bottom:1px solid #888}.layout{display:grid;grid-template-columns:215px minmax(0,1fr);gap:10px;padding:10px}.sidebar{background:#e8e8e8;border:2px inset #ddd;padding:10px}.sidebar button{width:100%;text-align:left;margin-bottom:6px}.sidebar button.active{background:navy;color:white}.main{min-width:0;background:#eee;border:2px inset #ddd;padding:16px}.box{border:2px groove #fff;padding:14px;margin:12px 0;background:#ddd}.box h2{margin:0 0 12px;font-size:17px;color:navy}.brand{font-family:Georgia,serif;color:navy;font-size:32px;letter-spacing:-1px;margin:0}.subtitle{font-size:12px;color:#444;margin:6px 0 14px}.notice{border:1px solid #777;background:#ffffd4;padding:10px;line-height:1.5}.statusbar{border:2px inset #eee;padding:7px;font-size:12px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.fields{display:flex;flex-wrap:wrap;gap:12px;align-items:end}.fields label{display:flex;flex-direction:column;gap:5px;flex:1;min-width:150px}.fields button{align-self:end}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;background:white;font-size:13px}th,td{border:1px solid #aaa;text-align:left;padding:8px;vertical-align:top}th{background:#d4d0c8}td button{font-size:12px;margin:2px;padding:5px}.ok{color:#075b23;font-weight:bold}.bad{color:#9a0000;font-weight:bold}.muted{color:#555;font-size:12px}.player{background:#101010;color:#ddd;min-height:180px;display:grid;place-items:center;border:4px inset #777;text-align:center;padding:20px}.player span{font-size:40px}.message{min-height:24px;color:navy;font-weight:bold}.pill{font-size:11px;border:1px solid #999;background:#fff;padding:3px;display:inline-block}h1{font-size:23px;margin:0 0 10px}p{line-height:1.5}footer{padding:6px;text-align:center;font-size:11px;color:#333}@media(max-width:720px){.window{margin:5px}.layout{grid-template-columns:1fr;padding:5px}.sidebar{display:flex;gap:5px;flex-wrap:wrap}.sidebar button{width:auto}.main{padding:9px}.brand{font-size:26px}}
+</style></head>
+<body><div class="window"><div class="titlebar"><span>▣ retroVideoPortal — [Demo Workstation]</span><span>0.0.1 &nbsp; ▫</span></div><div class="menu"><button data-nav="home">Start</button><button data-nav="admin">Admin</button><button data-nav="upload">Uploader</button><button data-nav="mail">Testpostfach</button><button data-nav="recipient">Empfänger</button><button id="reset">Demo zurücksetzen</button></div><div class="layout"><aside class="sidebar"><div class="brand">retroVideo<br>Portal</div><div class="subtitle">INTRANET EDITION · 1997</div><button data-nav="home">⌂ Startseite</button><button data-nav="admin">▣ Benutzerverwaltung</button><button data-nav="upload">▤ Videos &amp; Freigaben</button><button data-nav="mail">✉ Testpostfach</button><button data-nav="recipient">▶ Empfängeransicht</button><p class="muted">Lokale Simulation<br>Kein Server · kein Versand</p></aside><main id="main" class="main"></main></div><div class="statusbar"><span id="status">Bereit</span><span>OFFLINE • ENTWURF • ADR-Freigabe offen</span></div><footer>retroVideoPortal © Projektentwurf · Nur Testdaten · Keine echte Sicherheitsprüfung</footer></div>
+<script>
+'use strict';
+const key='retroVideoPortal-demo-v001';
+const initial=()=>({users:[],videos:[],shares:[]});
+let data=initial(),persist=true;
+try{const raw=localStorage.getItem(key);if(raw)data=JSON.parse(raw)}catch(e){persist=false}
+let page='home',selected=null,session=null,notice='';
+const $=id=>document.getElementById(id);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);
+const now=()=>Date.now();
+const time=v=>new Date(v).toISOString();
+const save=()=>{try{localStorage.setItem(key,JSON.stringify(data))}catch(e){persist=false}};
+const share=()=>data.shares.find(s=>s.id===selected);
+const video=s=>data.videos.find(v=>v.id===s.vid);
+const valid=s=>s&&!s.revoked&&s.expires>now();
+const unlocked=s=>valid(s)&&session&&session.id===s.id&&session.until>now();
+const reason=s=>!s?'Keine Freigabe gewählt.':s.revoked?'Freigabe widerrufen.':s.expires<=now()?'Freigabe abgelaufen.':'';
+function go(p,msg=''){page=p;notice=msg;render()}
+function box(title,inner){return '<section class="box"><h2>'+title+'</h2>'+inner+'</section>'}
+function table(headers,rows){return '<div class="scroll"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+ (rows.length?rows.join(''):'<tr><td colspan="'+headers.length+'">Keine Einträge vorhanden.</td></tr>')+'</tbody></table></div>'}
+function row(cells){return '<tr>'+cells.map(c=>'<td>'+c+'</td>').join('')+'</tr>'}
+function action(label,act,id){return '<button data-action="'+act+'" data-id="'+esc(id)+'">'+label+'</button>'}
+function ack(s){return s.mode==='delivery'?'Nicht erforderlich':s.ack?'<span class="ok">Bestätigt</span><br>'+esc(time(s.ack.at)):'Offen'}
+function availability(s){return valid(s)?'Aktiv':'<span class="bad">'+esc(reason(s))+'</span>'}
+function render(){
+document.querySelectorAll('[data-nav]').forEach(b=>{b.classList.toggle('active',b.dataset.nav===page);if(b.dataset.nav===page)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+let html='';
+if(page==='home')html='<h1>Willkommen im Videoportal</h1><p class="notice">Klickdummy v0.0.1: Alle Vorgänge sind simuliert. Bitte nur .test-Adressen verwenden. Es werden keine Dateien hochgeladen und keine E-Mails verschickt.</p>'+box('Systemübersicht',table(['Benutzer','Videoversionen','Freigaben'],[row([data.users.length,data.videos.length,data.shares.length])]))+box('Erster Rundgang','<p>Admin legt einen Uploader an → Uploader erstellt ein Video und zwei Freigaben → Testpostfach simuliert Zustellung → Empfänger prüft Code und bestätigt bei Bedarf.</p><button data-nav="admin">Rundgang starten »</button>');
+if(page==='admin')html='<h1>Benutzerverwaltung</h1><p>Angemeldet als: <b>Administrator (simuliert)</b></p>'+box('Uploader anlegen','<form id="userform" class="fields"><label>Benutzername<input name="name" required maxlength="60" placeholder="Demo-Uploader"></label><label>Rolle<input value="Uploader" readonly></label><button>Benutzer anlegen</button></form>')+box('Benutzer',table(['Name','Rolle'],[row(['Administrator','Admin']),...data.users.map(u=>row([esc(u.name),'Uploader']))])+'<p><button data-nav="upload">Zur Uploader-Ansicht »</button></p>');
+if(page==='upload'){
+html='<h1>Videos &amp; Freigaben</h1><p>Rolle: Uploader (simuliert)</p>';
+if(!data.users.length)html+='<p class="notice">Bitte zuerst einen Uploader im Admin-Bereich anlegen.</p><button data-nav="admin">Zum Admin</button>';
+else{
+html+=box('1. MP4 erfassen','<form id="videoform" class="fields"><label>Uploader<select name="owner">'+data.users.map(u=>'<option value="'+esc(u.id)+'">'+esc(u.name)+'</option>').join('')+'</select></label><label>Videotitel<input name="title" required maxlength="80" placeholder="Einweisung"></label><label>MP4 (optional, nur Dateiname)<input name="file" type="file" accept=".mp4,video/mp4"></label><button>Version anlegen</button></form><p class="muted">Ohne Dateiauswahl wird eine Demo-MP4 angelegt. Keine Dateiübertragung.</p>');
+html+=box('Videobibliothek',table(['Titel','Version','Besitzer','Datei'],data.videos.map(v=>row([esc(v.title),esc(v.id),esc(data.users.find(u=>u.id===v.owner)?.name),esc(v.file)]))));
+html+=box('2. Video teilen',data.videos.length?'<form id="shareform" class="fields"><label>Videoversion<select name="vid">'+data.videos.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.title)+' · '+esc(v.id)+'</option>').join('')+'</select></label><label>Empfänger (.test)<input name="email" type="email" required placeholder="empfang@example.test"></label><label>Gültigkeit<select name="minutes"><option value="1440">24 Stunden</option><option value="60">1 Stunde</option><option value="1">1 Minute</option></select></label><label>Modus<select name="mode"><option value="delivery">Nur Zustellung</option><option value="ack">Kenntnisnahme erforderlich</option></select></label><button>Freigabe versenden</button></form>':'<p>Zuerst eine Videoversion anlegen.</p>');
+html+=box('3. Versand &amp; Kenntnisnahme',table(['Video / Empfänger','Modus','Mailstatus','Kenntnisnahme','Zugriff','Aktion'],data.shares.map(s=>row([esc(video(s)?.title)+'<br>'+esc(s.email),s.mode==='ack'?'Kenntnisnahme':'Nur Zustellung',esc(s.mail),ack(s),availability(s),valid(s)?action('Widerrufen','revoke',s.id):'—']))));
+}}
+if(page==='mail')html='<h1>Testpostfach</h1><p class="notice">Fiktive Nachrichten. Der hier sichtbare Code ist ausschließlich ein Demo-Prüfwert. Keine echte Mail oder Identität.</p>'+box('Posteingang / Versanddienst',table(['Empfänger / Video','Mailstatus','Demo-Code','Aktionen'],data.shares.map(s=>row([esc(s.email)+'<br>'+esc(video(s)?.title),esc(s.mail),s.consumed?'Verbraucht':s.attempts>=5?'Gesperrt':s.codeExpires<=now()?'Abgelaufen':esc(s.code),action('Zustellung simulieren','deliver',s.id)+action('Link öffnen','open',s.id)+action('Link ablaufen lassen','expire',s.id)]))));
+if(page==='recipient'){
+const s=share();html='<h1>Empfängeransicht</h1>'+box('Freigabelink auswählen',data.shares.length?'<form id="pickform" class="fields"><label>Simulierter Link<select name="id">'+data.shares.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===selected?'selected':'')+'>'+esc(x.email)+' / '+esc(video(x)?.title)+'</option>').join('')+'</select></label><button>Öffnen</button></form>':'<p>Keine Freigaben. Bitte im Uploader-Bereich eine erstellen.</p>');
+if(s){
+html+=box('Video: '+esc(video(s)?.title),'<p>Empfänger: '+esc(s.email)+'</p><p>Gültig bis (UTC): '+esc(time(s.expires))+'</p>'+(!valid(s)?'<p class="bad">'+esc(reason(s))+'</p>':unlocked(s)?'<div class="player"><div><span>▶</span><p>Demo-Player freigeschaltet</p><p>Keine echte Videodatei vorhanden</p></div></div><p class="muted">Abspielberechtigung simuliert; 5 Minuten gültig.</p>':s.consumed?'<p class="bad">Einmalcode verbraucht. Keine aktive Sitzung.</p>':s.attempts>=5?'<p class="bad">Versuchslimit erreicht.</p>':s.codeExpires<=now()?'<p class="bad">Einmalcode abgelaufen.</p>':'<form id="codeform" class="fields"><label>Einmalcode<input name="code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off"></label><button>Code prüfen</button></form><p>Fehlversuche: '+s.attempts+' / 5</p>'));
+if(unlocked(s)&&s.mode==='ack')html+=box('Ausdrückliche Kenntnisnahme',s.ack?'<p class="ok">Bestätigt: '+esc(time(s.ack.at))+'</p>':'<p>Bestätigen Sie ausdrücklich die Kenntnisnahme. Dies ist kein Nachweis vollständiger Wiedergabe oder Ihrer Identität.</p>'+action('Zur Kenntnis genommen','ack',s.id));
+if(s.mode==='delivery')html+='<p class="muted">Für diese Freigabe ist keine Kenntnisnahme erforderlich.</p>';
+}}
+$('main').innerHTML=html+'<p role="status" class="message">'+esc(notice)+'</p>';
+$('status').textContent=(persist?'Browser-Speicher verfügbar':'Browser-Speicher nicht verfügbar')+' | '+data.shares.length+' Freigabe(n)';
+}
+document.addEventListener('click',e=>{
+const b=e.target.closest('button');if(!b)return;
+if(b.dataset.nav){go(b.dataset.nav);return}
+if(b.id==='reset'){if(confirm('Alle lokalen Demo-Daten löschen?')){data=initial();selected=null;session=null;save();go('home','Demo zurückgesetzt.')}return}
+const s=data.shares.find(x=>x.id===b.dataset.id);if(!s)return;
+switch(b.dataset.action){
+case 'open':selected=s.id;session=null;go('recipient');return;
+case 'deliver':s.mail='Zugestellt';notice='Zustellereignis simuliert (keine Lesebestätigung).';break;
+case 'revoke':s.revoked=true;if(session?.id===s.id)session=null;notice='Freigabe widerrufen.';break;
+case 'expire':s.expires=now()-1;if(session?.id===s.id)session=null;notice='Ablauf simuliert.';break;
+case 'ack':if(unlocked(s)&&s.mode==='ack'&&!s.ack){s.ack={email:s.email,shareId:s.id,versionId:s.vid,at:now()};notice='Kenntnisnahme gespeichert (Simulation).'}else notice='Bestätigung nicht möglich.';break;
+default:return;
+}save();render();
+});
+document.addEventListener('submit',e=>{
+e.preventDefault();const f=new FormData(e.target);notice='';
+switch(e.target.id){
+case 'userform':{const name=String(f.get('name')).trim();if(!name){notice='Name erforderlich.';break}data.users.push({id:uid(),name});notice='Uploader angelegt.';break}
+case 'videoform':{const title=String(f.get('title')).trim(),file=f.get('file');if(!title){notice='Titel erforderlich.';break}if(file?.name&&!/\.mp4$/i.test(file.name)){notice='Nur MP4-Dateien zulässig.';break}data.videos.push({id:uid(),owner:f.get('owner'),title,file:file?.name||'demo.mp4'});notice='Unveränderliche Demo-Version angelegt.';break}
+case 'shareform':{const email=String(f.get('email')).trim();if(!/\.test$/i.test(email)){notice='Nur synthetische .test-Adressen erlaubt.';break}data.shares.push({id:uid(),vid:f.get('vid'),email,mode:f.get('mode'),expires:now()+Number(f.get('minutes'))*60000,codeExpires:now()+600000,code:String(Math.floor(100000+Math.random()*900000)),attempts:0,consumed:false,revoked:false,mail:'Versendet',ack:null});notice='Annahme durch simulierten Versanddienst. Nachricht im Testpostfach.';break}
+case 'pickform':selected=f.get('id');session=null;break;
+case 'codeform':{const s=share();if(!valid(s)||s.consumed||s.attempts>=5||s.codeExpires<=now()){notice='Zugriff verweigert.';break}if(String(f.get('code'))!==s.code){s.attempts++;notice='Falscher Code.';break}s.consumed=true;session={id:s.id,until:Math.min(now()+300000,s.expires)};notice='Code akzeptiert. Demo-Player freigeschaltet.';break}
+default:return
+}save();render();
+});
+setInterval(()=>{if(page==='recipient'&&session&&!unlocked(share())){session=null;notice='Abspielberechtigung abgelaufen oder widerrufen.';render()}},1000);
+render();
+</script></body></html>
