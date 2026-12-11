@@ -1,0 +1,37 @@
+@page
+@model RetroVideoPortal.Web.Pages.Shares.IndexModel
+@{
+    ViewData["Title"] = "Freigaben";
+}
+<h1>Freigaben</h1>
+<p>Mailstatus, Zugriff und Kenntnisnahme sind getrennt. „Zugestellt (simuliert)“ ist ein lokales Testereignis, kein externer Mailserver-Nachweis.</p>
+<p><a class="button" asp-page="/Shares/Create">Neue Freigabe erstellen</a></p>
+<section class="box"><div class="table-wrap"><table><thead><tr><th>Video</th><th>Empfänger</th><th>Mailstatus</th><th>Freigabe</th><th>Kenntnisnahme</th><th>Gültig bis</th><th>Aktionen</th></tr></thead><tbody>
+@foreach (var share in Model.Rows)
+{
+    <tr><td>@share.VideoTitle<br /><span class="muted">v@share.Version · @share.ShareId[..8]</span></td><td>@share.Email</td>
+        <td>@share.MailStatus
+            @if (share.Simulated)
+            {
+                <span class="pill">TESTEREIGNIS</span>
+            }
+        </td>
+        <td>@share.Status
+            @if (share.OneTime)
+            {
+                <span class="muted">Einmal-Link: @(share.Consumed ? "verwendet" : "offen")</span>
+            }
+        </td>
+        <td>@share.Acknowledgment</td><td>@share.ExpiresUtc.ToString("u")</td><td>
+            @if (share.Status == "Aktiv")
+            {
+                <form method="post" asp-page-handler="Revoke"><input type="hidden" name="shareId" value="@share.ShareId" /><button type="submit">Widerrufen</button></form>
+                @if (share.MailStatus == "Sent")
+                {
+                    <form method="post" asp-page-handler="SimulateDelivery"><input type="hidden" name="shareId" value="@share.ShareId" /><button type="submit">Zustellung simulieren</button></form>
+                }
+            }
+        </td></tr>
+}
+</tbody></table></div></section>
+<p><a href="http://localhost:8025" rel="noreferrer">Mailpit-Postfach öffnen</a></p>

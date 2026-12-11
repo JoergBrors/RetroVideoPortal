@@ -1,0 +1,23 @@
+# Sicherheit
+
+## Umfang
+
+0.1.0 ist eine lokale Demo-/Entwicklungsanwendung. Docker Compose bindet seine Ports nur an `127.0.0.1`; die Konfiguration ist kein Produktionsprofil. Bitte keine echten Videos, Passwörter oder personenbezogenen Empfängeradressen in diesem Stand verwenden.
+
+## Schutzmechanismen
+
+- Identity-Kennwörter werden gehasht, Loginversuche gesperrt; temporäre Konten müssen beim ersten Login das Kennwort ändern.
+- Freigabelink-Tokens werden nur gehasht gespeichert. OTP-Werte werden als HMAC gespeichert, laufen nach zehn Minuten ab und sind nach höchstens fünf Fehlversuchen gesperrt.
+- Blobcontainer sind privat. Uploads verwenden befristete SAS-Rechte für temporäre Blobs; der Server prüft Dateigröße, MP4-Brand und SHA-256 vor der Übernahme.
+- Abspielzugriff verwendet geschützte kurzlebige Tickets und einen Portal-Proxy mit Range-Unterstützung. Jede neue Anfrage prüft den Widerruf erneut.
+- `.test`-Adressen und Mailpit verhindern Versand an echte Empfänger. Zugangsdaten, OTPs, Tokens und SAS-URLs gehören nicht in Logs oder Versionskontrolle.
+
+## Bekannte Grenzen
+
+- Externe Player-URLs sind Bearer-Geheimnisse und können bis zu fünf Minuten weitergegeben/wiederverwendet werden. Wiedergabe bereits geladener Daten lässt sich nicht zurückholen.
+- Container-/Brandprüfung ist keine vollständige Codec-, Malware- oder Inhaltsprüfung.
+- Vor öffentlichem Betrieb sind mindestens HTTPS und Proxyvertrauen, Azure-Identität, Secretverwaltung, externer Mailprovider, Backup-/Restoreverfahren, Monitoring, Aufbewahrung, Missbrauchsschutz, Datenschutzhinweise und unabhängige Sicherheitsprüfung zu ergänzen.
+
+## Meldung
+
+Bitte Sicherheitsprobleme vertraulich an die Projektverantwortlichen melden und keine Freigabetokens oder Empfängerinformationen in öffentlichen Tickets veröffentlichen. Dieses Repository definiert derzeit keinen öffentlichen Bug-Bounty- oder Incident-Response-Dienst.

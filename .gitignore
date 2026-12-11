@@ -1,0 +1,15 @@
+.vs/
+**/bin/
+**/obj/
+.task-dotnet-home/
+.env
+data/
+volumes/
+TestResults/
+coverage/
+*.user
+*.suo
+__azurite_db_*.json
+__blobstorage__/
+__queuestorage__/
+__tablestorage__/

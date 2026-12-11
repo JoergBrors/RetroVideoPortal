@@ -1,0 +1,24 @@
+@page
+@model RetroVideoPortal.Web.Pages.Shares.CreateModel
+@{
+    ViewData["Title"] = "Video freigeben";
+}
+<h1>Video freigeben</h1>
+<p class="notice">Nur synthetische Empfängeradressen unter `.test` sind in dieser lokalen Version zulässig. Nachrichten erscheinen in Mailpit, es werden keine externen E-Mails versendet.</p>
+<section class="box"><form method="post">
+    @Html.ValidationSummary(false, "", new { @class = "bad" })
+    <label>Videoversion
+        <select id="Input_VideoId" name="Input.VideoId">
+            <option value="">Bitte auswählen</option>
+            @foreach (var video in Model.Videos)
+            {
+                <option value="@video.Id">@video.Title · v@video.Version · @video.FileName</option>
+            }
+        </select>
+    </label>
+    <div class="field-row"><label>Empfänger (.test)<input id="Input_Recipient" name="Input.Recipient" type="email" placeholder="empfang@example.test" required /></label><label>Gültigkeit<select id="Input_DurationHours" name="Input.DurationHours"><option value="1">1 Stunde</option><option value="24">24 Stunden</option><option value="168">7 Tage</option><option value="720">30 Tage</option></select></label></div>
+    <label>Nachricht<textarea id="Input_Message" name="Input.Message" maxlength="2000"></textarea></label>
+    <label>Freigabemodus<select id="Input_Mode" name="Input.Mode"><option value="DeliveryOnly">Nur Zustellung</option><option value="AcknowledgmentRequired">Kenntnisnahme erforderlich</option></select></label>
+    <label><span><input id="Input_OneTime" name="Input.OneTime" type="checkbox" value="true" /> Freigabelink insgesamt nur einmal verwenden</span><span class="muted">Der Link wird nach erfolgreicher Codeprüfung für weitere Besucher gesperrt. Die bereits gestartete Sitzung bleibt bis zu fünf Minuten verfügbar.</span></label>
+    <button type="submit">Freigabelink erstellen und E-Mail senden</button>
+</form></section>

@@ -1,0 +1,41 @@
+@page
+@model RetroVideoPortal.Web.Pages.Upload.IndexModel
+@{
+    ViewData["Title"] = "Video-Upload";
+}
+<h1>Video-Upload</h1>
+<p>Fertige MP4-Datei auswählen. Die Übertragung geht blockweise direkt in den privaten Storage; Server und Browser laden nicht die ganze Datei in den Arbeitsspeicher.</p>
+<p class="notice">MP4-Container ist erforderlich. MOV/QuickTime wird abgelehnt. Uploadlimit: @Model.MaxFileSizeText. Keine automatische Videokonvertierung.</p>
+<form id="uploadForm" method="post">
+    @Html.AntiForgeryToken()
+    <div asp-validation-summary="ModelOnly"></div>
+    <div class="field-row">
+        <label>Titel<input id="videoTitle" maxlength="120" required placeholder="Projektbesprechung" /></label>
+        <label>Beschreibung<textarea id="videoDescription" maxlength="2000"></textarea></label>
+    </div>
+    <div id="dropArea" class="upload-drop" tabindex="0" aria-label="MP4-Datei ablegen oder auswählen">
+        <p>▣ MP4 hier ablegen oder auswählen</p>
+        <input id="videoFile" type="file" accept=".mp4,video/mp4" required />
+        <div class="upload-buttons">
+            <button type="button" id="galleryButton">Galerie / Dateien</button>
+            <button type="button" id="cameraButton">Kamera aufnehmen</button>
+            <button type="button" id="cloudButton">Cloud-Datei über Dateidialog</button>
+        </div>
+        <p class="muted">Auf Mobilgeräten hängt Kamera/Galerie vom Browser und Betriebssystem ab. Cloud-Auswahl nutzt den System-Dateidialog; es gibt keine direkte Cloud-Integration.</p>
+    </div>
+    <section class="box">
+        <h2>Uploadstatus</h2>
+        <p id="uploadStatus" class="message" role="status" aria-live="polite">Datei auswählen, dann Upload starten.</p>
+        <progress id="uploadProgress" class="upload-progress" max="100" value="0" aria-label="Upload-Fortschritt">0%</progress>
+        <div class="metric-row"><span id="progressText">0%</span><span id="speedText">Geschwindigkeit: —</span><span id="etaText">Restzeit: —</span><span id="sizeText">Dateigröße: —</span></div>
+        <div class="upload-buttons actions">
+            <button type="button" id="startButton">Upload starten</button>
+            <button type="button" id="pauseButton" disabled>Pausieren</button>
+            <button type="button" id="resumeButton" disabled>Fortsetzen</button>
+            <button type="button" id="cancelButton" disabled>Abbrechen</button>
+        </div>
+    </section>
+    <p id="uploadError" class="bad" role="alert"></p>
+    <p id="uploadDone" hidden class="ok">Upload geprüft und als unveränderliche Videoversion gespeichert. <a asp-page="/Videos/Index">Videobibliothek öffnen</a></p>
+</form>
+@section Scripts { <script src="~/js/upload.js" asp-append-version="true"></script> }

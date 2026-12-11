@@ -1,0 +1,13 @@
+.git
+.vs
+.task-dotnet-home
+**/bin
+**/obj
+**/TestResults
+.env
+volumes
+doc
+tests
+index.html
+README.md
+*.md

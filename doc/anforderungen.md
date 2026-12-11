@@ -1,16 +1,25 @@
-# Projektanforderungen — Zielversion 0.1
-Stand 0.0.1 · vereinbarter Umfang, noch nicht implementiert.
+# Projektanforderungen — 0.1.0
 
-## Rollen und Funktionen
-- Admin: lokale Benutzer, Rollen und Einstellungen verwalten. Uploader: ausschließlich eigene Videos und Freigaben verwalten. Empfänger: kein Konto.
-- Fertige MP4 hochladen; unveränderliche Version pro Upload. Freigabe mit Video, Empfängeradresse, Ablaufzeit und Modus Nur Zustellung / Kenntnisnahme erforderlich.
-- Link plus persönlicher Einmalcode aus dem Postfach; nach Prüfung kurz gültiger Abspielzugriff. Kein öffentliches Blob.
-- Mailstatus: Versendet = vom Versanddienst angenommen; Zugestellt = bestätigte Annahme durch Empfänger-Mailserver. Ohne Ereignis bleibt Versendet. Keine Lesebestätigung.
-- Kenntnisnahme: nur ausdrücklicher Klick, unabhängig vom Mailstatus. Empfängeradresse, Freigabe-ID, unveränderliche Videoversion, UTC-Zeitpunkt speichern. Kein Identitäts- oder Wiedergabenachweis.
-- Falsche, abgelaufene, widerrufene Freigaben sperren. Codes mit geheimem Prüfwert, Ablauf und Versuchslimit. Kein Klartextcode oder Secret in Logs/Git.
-## Betrieb
-ASP.NET Core Identity + SQLite; Docker Compose mit Portal und Azurite, persistente Volumes. Private Azure Blobs für MP4, Tables für Freigaben, Prüfwerte und Bestätigungen. Keine Portalpasswörter in Tables. Azure-Pilot: App Service F1, echte Blobs/Tables, SQLite erst nach Persistenztest, separate Kostenprüfung. Testmailadapter lokal, echter Anbieter mit Zustellereignissen später; Upload/Versand nur freigeschaltete Tester.
-## Nicht im Umfang
-Keine Tracking-Pixel, Konvertierung, öffentliche Bibliothek, Mandantenfähigkeit oder MySQL. Lizenz und Mailanbieter offen. Kein Deployment, Veröffentlichung oder realer Versand ohne Auftrag.
-## Version 0.0.1
-Nur interaktiver UI-Entwurf mit synthetischen Daten. Keine echte Authentifizierung, Speicherung von Videos, Backend oder Sicherheitsgarantie. Erst nach Freigabe der ADRs und GUI beginnt die Implementierung.
+## Umsetzung
+
+- ASP.NET Core 10 LTS Razor Pages, ASP.NET Core Identity, SQLite für Konten/Upload-Sitzungen, Azure Blob/Table Storage und lokal Azurite. Docker Compose startet Portal, Azurite und Mailpit mit persistenten Volumes.
+- Anmelde-Landingpage; keine offene Registrierung. Admin legt Admins/Uploader mit temporärem Kennwort an. Kennwortwechsel beim ersten Login, Benutzer deaktivierbar, letzter Admin geschützt.
+- Uploader dürfen nur eigene Videos und Freigaben verwalten. Upload als fortsetzbare MP4-Blockübertragung an einen privaten Temporärcontainer; serverseitige Containerprüfung, Größe, Hash und Übernahme in privaten Video-Container.
+- Freigabe mit Empfängeradresse, Nachricht, Ablauf und Modus Nur Zustellung/Kenntnisnahme. SMTP-/Mailpit-Betrieb und Empfänger sind lokal auf `.test` beschränkt.
+- Der Empfänger öffnet den persönlichen Link und fordert einen separaten sechsstelligen Einmalcode an. Code verfällt nach zehn Minuten, maximal fünf Fehlversuche, einmalige Verwendung; es wird nur ein HMAC gespeichert. Mailstatus und optionale Kenntnisnahme sind unabhängig.
+- Die einmalige Freigabe kann nach erfolgreicher Codeprüfung kein zweites Mal eingelöst werden. Browserwiedergabe und ein optionaler Streaming-Link für externe Player sind bis zu fünf Minuten möglich; jede Anfrage prüft Widerruf und Ablauf.
+- Videozugriff über privaten Portalendpunkt mit HTTP-Range statt öffentlichem Blob. Es gilt: bereits heruntergeladene Bytes oder ein externer Player-Cache lassen sich nicht zurückholen.
+
+## Upload und mobile Nutzung
+
+- Dateiauswahl, Drag & Drop, Fortschritt, Größe, Geschwindigkeit/Restzeit, Pause/Fortsetzen und Abbruch. Mobile Galerie-/Dateiauswahl und Kameraoption hängen vom Browser/OS ab.
+- Standardlimit 2 GiB pro Datei, 10 GiB je Uploader; konfigurierbar. Standard-Blockgröße 8 MiB, vier parallele Blöcke, SAS 60 Minuten. Keine automatische Konvertierung.
+- Nur Container und MP4-Brand werden geprüft. Die Implementierung verspricht keine H.264/AAC-Kompatibilität und macht keine vollständige Codec-/Malwareprüfung.
+- Der Android-Share-Target-/PWA- und iOS-Share-Extension-Vorschlag ist nicht implementiert. Die frühere Demo markiert Betriebssystemaktionen als Simulation.
+
+## Betrieb und Grenzen
+
+- Lokale Compose-Ports nur an `127.0.0.1`; `.env.example` enthält keine Geheimnisse. Erststart via interaktivem `--init-admin`, ohne Standardzugangsdaten.
+- Data-Protection-Schlüssel, HMAC-Key, SQLite und Storage müssen zusammen vertraulich gesichert werden. Keine echten Zugangsdaten, Dateien oder E-Mail-Adressen in lokaler Demo verwenden.
+- Keine öffentliche Azure-Bereitstellung, kein externer SMTP-Versand, keine PWA, keine Zustell-Webhooks in 0.1.0.
+- Für öffentlichen Betrieb sind HTTPS/Proxy-Härtung, geeignete Azure-Identität/Berechtigungen, externer Mailprovider, Backup/Restore, Aufbewahrung, Monitoring und Sicherheitsprüfung erforderlich.

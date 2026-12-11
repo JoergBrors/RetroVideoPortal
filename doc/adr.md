@@ -1,5 +1,5 @@
-# Architecture Decision Records — 0.0.1
-Status aller ADRs: **vorgeschlagen / Freigabe ausstehend**. Vereinbarte Anforderungen sind in anforderungen.md festgehalten. Konkretisierungen hier sind Vorschläge.
+# Architecture Decision Records — 0.1.0
+Die grundlegende Umsetzung wurde zur lokalen Implementierung freigegeben. Der Betrieb bleibt eine lokale Entwicklungs-/Demoumgebung; Veröffentlichung und Cloudbereitstellung sind nicht freigegeben.
 
 ## ADR-001 — Modularer Monolith und UI
 Kontext: selbst hostbares Portal ohne unnötige Dienste. Entscheidung: ASP.NET Core mit Razor Pages, Identity, serverseitiger Autorisierung und Adaptern für Storage und Mail. Statischer HTML/CSS/JS-Klickdummy ohne Framework als Designvorlage. Alternative SPA/API erhöht Aufwand. Konsequenz: einfache Bereitstellung, Backend erst nach Freigabe.
@@ -19,3 +19,10 @@ Mailadapter: zunächst ausstehend, danach Versendet nur bei Providerannahme, Zug
 Docker Compose Portal + Azurite, SQLite/Azurite-Volumes; Konfiguration per Umgebung, Beispiel ohne Secrets. Azure F1 nur nach Schreib-/Neustarttest SQLite; echte Blobs/Tables, begrenzte Tester, Kosten separat. Keine Veröffentlichung oder Bereitstellung jetzt. Datenaufbewahrung, Backup/Restore, Lizenz, Mailanbieter, konkrete Laufzeitversion und Aufbewahrungsfristen vor Pilot klären.
 ## ADR-006 — Retro-GUI
 1990er Desktop-/Webstil: graue 3D-Rahmen, Navy-Titelleisten, Systemschrift, Tabellen, klare Statuswörter. Responsiv, Tastaturbedienung und sichtbarer Fokus; keine blinkenden Elemente. Rollenwechsel im Dummy ist ausdrücklich simuliert. Alternative moderne Kartenoberfläche zurückgestellt. Freigabe durch Nutzer vor Umsetzung.
+
+## Neue Entscheidungsvorschläge
+Die folgenden Zusatzentscheidungen wurden lokal umgesetzt bzw. bleiben als Roadmap gekennzeichnet. Die Implementierung ist keine öffentliche Produktivbereitstellung:
+- [ADR-007 — Direkter blockweiser Blob-Upload via SAS](adr/adr-007-direkter-blob-upload.md)
+- [ADR-008 — PWA und mobile Unterstützung](adr/adr-008-pwa-mobile.md) (Roadmap)
+- [ADR-009 — Smartphone-Teilen-Menü](adr/adr-009-share-target.md) (Roadmap)
+- [ADR-010 — Videoformate und Codecs](adr/adr-010-videoformate.md)

@@ -1,0 +1,54 @@
+@page "/r/{token}"
+@model RetroVideoPortal.Web.Pages.Recipient.AccessModel
+@{
+    ViewData["Title"] = "Video empfangen";
+}
+@if (Model.Share is null)
+{
+    <h1>Freigabe nicht verfügbar</h1><p class="bad">Der Link ist ungültig, abgelaufen, widerrufen oder wurde bereits einmal verwendet.</p>
+}
+else
+{
+    <h1>Video: @Model.VideoTitle</h1>
+    <p>Freigegeben für: <strong>@Model.Share.RecipientEmail</strong> · gültig bis @Model.Share.ExpiresUtc.ToString("u")</p>
+    @if (!string.IsNullOrEmpty(Model.Notice))
+    {
+        <p class="notice" role="status">@Model.Notice</p>
+    }
+    @if (!Model.Authorized)
+    {
+        <section class="box"><h2>Einmalcode anfordern</h2><p>Der Code wird an die in der Freigabe hinterlegte Adresse gesendet. Es sind höchstens fünf Prüfversuche pro Code möglich; ein neuer Code kann nur begrenzt oft angefordert werden.</p>
+            <form method="post" asp-page-handler="RequestCode"><button type="submit">Einmalcode per E-Mail anfordern</button></form>
+            @if (Model.CodeWasRequested)
+            {
+                <form method="post" asp-page-handler="VerifyCode"><label>Sechsstelliger Einmalcode<input id="Input_Code" name="Input.Code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" required /></label><button type="submit">Code prüfen</button></form>
+            }
+        </section>
+    }
+    else
+    {
+        <section class="box"><h2>Browser-Player</h2><video class="video-player" controls playsinline preload="metadata" src="/watch/@Model.Share.Id" aria-label="Video @Model.VideoTitle"></video><p class="muted">Video wird privat über das Portal mit HTTP-Range-Unterstützung bereitgestellt. Kein öffentlicher Blob.</p>
+            @if (Model.ExternalPlayerUrl is not null)
+            {
+                <h3>Für einen externen Player</h3>
+                <p>Der Streaming-Link ist fünf Minuten gültig. Jeder Player-Aufruf wird weiter gegen Ablauf und Widerruf geprüft.</p>
+                <label>Streaming-Link<input type="url" readonly value="@Model.ExternalPlayerUrl" onclick="this.select()" /></label>
+                <p><a href="@Model.ExternalPlayerUrl" target="_blank" rel="noreferrer">Streaming-Link öffnen</a></p>
+            }
+        </section>
+        @if (Model.Share.Mode == RetroVideoPortal.Core.ShareMode.AcknowledgmentRequired)
+        {
+            <section class="box"><h2>Kenntnisnahme</h2>
+                @if (Model.Share.AcknowledgedUtc.HasValue)
+                {
+                    <p class="ok">Bestätigt am @Model.Share.AcknowledgedUtc.Value.ToString("u")</p>
+                }
+                else
+                {
+                    <p>Mit dem Klick bestätigen Sie ausdrücklich die Kenntnisnahme. Das beweist weder Ihre Identität noch eine vollständige Wiedergabe.</p>
+                    <form method="post" asp-page-handler="Acknowledge"><button type="submit">Zur Kenntnis genommen</button></form>
+                }
+            </section>
+        }
+    }
+}

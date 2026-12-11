@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>@ViewData["Title"] · retroVideoPortal</title>
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+</head>
+<body>
+<div class="window">
+    <header class="titlebar"><a asp-page="/Index">▣ retroVideoPortal</a><span>0.1.0</span></header>
+    <nav class="menu" aria-label="Hauptnavigation">
+        <a asp-page="/Index">Start</a>
+        @if (User.Identity?.IsAuthenticated == true)
+        {
+            @if (User.IsInRole("Admin"))
+            {
+                <a asp-page="/Admin/Index">Benutzer &amp; System</a>
+            }
+            @if (User.IsInRole("Uploader") || User.IsInRole("Admin"))
+            {
+                <a asp-page="/Upload/Index">Upload</a><a asp-page="/Videos/Index">Videos</a><a asp-page="/Shares/Index">Freigaben</a>
+            }
+            <form method="post" asp-area="Identity" asp-page="/Account/Logout" asp-route-returnUrl="/" class="inline">
+                <button type="submit">Abmelden (@User.Identity.Name)</button>
+            </form>
+        }
+        else { <a asp-area="Identity" asp-page="/Account/Login">Anmelden</a> }
+    </nav>
+    <div class="layout">
+        <aside class="sidebar">
+            <div class="brand">retroVideo<br />Portal</div>
+            <div class="subtitle">PRIVATE VIDEO FREIGABEN</div>
+            <p class="muted">ASP.NET Core · lokal<br />Mailpit · Azurite</p>
+            <hr />
+            <p><strong>Hinweis</strong><br />Lokaler Testbetrieb: E-Mails werden nur an `.test`-Adressen über Mailpit gesendet.</p>
+        </aside>
+        <main id="main" class="main" tabindex="-1">@RenderBody()</main>
+    </div>
+    <div class="statusbar"><span>ONLINE · LOKALE ENTWICKLUNG</span><span><a href="http://localhost:8025" rel="noreferrer">Mailpit-Postfach</a></span></div>
+    <footer>retroVideoPortal 0.1.0 · Private Videofreigaben · Kein externer Mailversand</footer>
+</div>
+@await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

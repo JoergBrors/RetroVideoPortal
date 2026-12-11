@@ -1,0 +1,53 @@
+@page
+@model IndexModel
+@{
+    ViewData["Title"] = "Startseite";
+}
+@if (User.Identity?.IsAuthenticated == true)
+{
+    <h1>Willkommen, @User.Identity.Name</h1>
+    <p class="notice">Angemeldet als @string.Join(", ", Model.Roles). Demo-/Testdaten bleiben lokal in SQLite und Azurite.</p>
+    <div class="box">
+        <h2>Zum Arbeitsbereich</h2>
+        <div class="cards">
+            @if (User.IsInRole("Admin"))
+            {
+                <a class="card" asp-page="/Admin/Index"><strong>Benutzerverwaltung</strong><span>Benutzer, Rollen und Systemstatus</span></a>
+            }
+            @if (User.IsInRole("Uploader") || User.IsInRole("Admin"))
+            {
+                <a class="card" asp-page="/Upload/Index"><strong>Video hochladen</strong><span>MP4-Datei direkt in privaten Blob Storage übertragen</span></a>
+                <a class="card" asp-page="/Videos/Index"><strong>Videobibliothek</strong><span>Eigene Versionen und Archivstatus</span></a>
+                <a class="card" asp-page="/Shares/Index"><strong>Freigaben</strong><span>Empfänger, Mailstatus und Kenntnisnahme</span></a>
+            }
+        </div>
+    </div>
+}
+else
+{
+    <div class="hero">
+        <div>
+            <span class="eyebrow">PRIVATE VIDEO FREIGABEN</span>
+            <h1>Videos sicher und einfach teilen.</h1>
+            <p>MP4-Videos privat speichern, Empfänger per Einmalcode verifizieren und Zugriffe bei Bedarf widerrufen.</p>
+            <ul><li>Private Azure Blob/Azurite-Dateien</li><li>Persönliche Links plus Einmalcode per Mailpit</li><li>Browserwiedergabe mit Range-Unterstützung</li></ul>
+            @if (!string.IsNullOrEmpty(Model.LoginError))
+            {
+                <p class="bad" role="alert">@Model.LoginError</p>
+            }
+            <form method="post" asp-page-handler="Login" asp-route-returnUrl="@Model.ReturnUrl" class="login-form">
+                <label>E-Mail-Adresse<input id="Input_Email" name="Input.Email" type="email" autocomplete="username" required /></label>
+                <label>Kennwort<input id="Input_Password" name="Input.Password" type="password" autocomplete="current-password" required /></label>
+                <label class="checkbox"><input id="Input_RememberMe" name="Input.RememberMe" type="checkbox" value="true" /> Auf diesem Gerät angemeldet bleiben</label>
+                <button class="primary" type="submit">Anmelden</button>
+            </form>
+        </div>
+        <div class="box login-card">
+            <h2>Lokale Anwendung 0.1.0</h2>
+            <p>Der Administrator richtet Benutzer und Rollen ein. Es gibt keine öffentliche Registrierung.</p>
+            <p class="notice">Lokale E-Mails gehen ausschließlich an synthetische `.test`-Adressen und erscheinen in Mailpit.</p>
+        </div>
+    </div>
+    <div class="box"><h2>Videoempfänger?</h2><p>Öffnen Sie den persönlichen Link aus der E-Mail und fordern Sie den separaten Einmalcode an. Ein Empfängerkonto ist nicht erforderlich.</p></div>
+    <p class="muted">Die frühere HTML-Demo bleibt als Designreferenz in <code>doc/prototype/legacy-demo.html</code>. Das PWA-Teilen-Menü bleibt bis zur Browser-/Gerätevalidierung deaktiviert.</p>
+}

@@ -1,0 +1,41 @@
+@page
+@model RetroVideoPortal.Web.Pages.Admin.IndexModel
+@{
+    ViewData["Title"] = "Benutzerverwaltung";
+}
+<h1>Benutzerverwaltung</h1>
+<p>Verwalten Sie Konten und Rollen. Uploader-Kennwörter werden einmalig angezeigt und müssen beim ersten Login geändert werden.</p>
+@if (!string.IsNullOrEmpty(Model.Notice))
+{
+    <p class="notice" role="status">@Model.Notice</p>
+}
+@if (!string.IsNullOrEmpty(Model.TemporaryPassword))
+{
+    <div class="box"><h2>Temporäres Kennwort – nur jetzt sichtbar</h2><p>Notieren und sicher an den Uploader übergeben. Nach dem Verlassen dieser Antwort wird es nicht erneut angezeigt.</p><p><code>@Model.TemporaryPassword</code></p></div>
+}
+<section class="box">
+    <h2>Benutzer anlegen</h2>
+    <form method="post" asp-page-handler="Create">
+        @Html.ValidationSummary(false, "", new { @class = "bad" })
+        <div class="field-row"><label>E-Mail-Adresse<input id="Input_Email" name="Input.Email" type="email" required maxlength="254" autocomplete="off" /></label>
+        <label>Rolle<select id="Input_Role" name="Input.Role"><option value="Uploader">Uploader</option><option value="Admin">Admin</option></select></label></div>
+        <button type="submit">Benutzer anlegen</button>
+    </form>
+</section>
+<section class="box">
+    <h2>Benutzer</h2>
+    <div class="table-wrap"><table><thead><tr><th>Name</th><th>Rolle</th><th>Status</th><th>Aktionen</th></tr></thead><tbody>
+    @foreach (var user in Model.Users)
+    {
+        <tr><td>@user.Email</td><td>@string.Join(", ", user.Roles)</td><td>@(user.Disabled ? "Deaktiviert" : "Aktiv")</td><td>
+            @if (!user.IsCurrent)
+            {
+                <form method="post" asp-page-handler="ToggleDisabled" class="inline"><input type="hidden" name="userId" value="@user.Id" /><button type="submit">@(user.Disabled ? "Aktivieren" : "Deaktivieren")</button></form>
+                <form method="post" asp-page-handler="ToggleUploader" class="inline"><input type="hidden" name="userId" value="@user.Id" /><button type="submit">@(user.Roles.Contains("Uploader") ? "Uploader entfernen" : "Uploader geben")</button></form>
+                <form method="post" asp-page-handler="ToggleAdmin" class="inline"><input type="hidden" name="userId" value="@user.Id" /><button type="submit">@(user.Roles.Contains("Admin") ? "Admin entfernen" : "Admin geben")</button></form>
+            }
+        </td></tr>
+    }
+    </tbody></table></div>
+</section>
+<section class="box"><h2>Systemstatus</h2><p>Komponentenstatus: <strong>@Model.HealthStatus</strong></p><p><a href="http://localhost:8025" rel="noreferrer">Mailpit öffnen</a> · <a href="/health">Healthcheck</a></p></section>
