@@ -37,8 +37,7 @@ public sealed class UploadCoordinator(PortalDbContext db, BlobVideoStorage blobs
         else
         {
             var videos = await store.ListVideosAsync(ownerId, includeArchived: true, ct);
-            var active = await db.UploadSessions.Where(x => x.OwnerId == ownerId && x.ExpiresUtc > DateTimeOffset.UtcNow && x.Status != UploadStatus.Finalized)
-                .SumAsync(x => (long?)x.SizeBytes, ct) ?? 0;
+            var active = await UploadSessionQueries.SumActiveBytesAsync(db, ownerId, DateTimeOffset.UtcNow, ct);
             if (videos.Sum(x => x.SizeBytes) + active + request.SizeBytes > _ownerQuota)
                 throw new InvalidDataException("Das konfigurierte Speicherlimit für diesen Benutzer würde überschritten.");
             session = new UploadSessionEntity
