@@ -46,11 +46,11 @@ builder.Services.AddDataProtection()
 builder.Services.AddDefaultIdentity<PortalUser>(options =>
     {
         options.SignIn.RequireConfirmedAccount = false;
-        options.Password.RequiredLength = 12;
-        options.Password.RequireDigit = true;
-        options.Password.RequireLowercase = true;
-        options.Password.RequireUppercase = true;
-        options.Password.RequireNonAlphanumeric = true;
+        options.Password.RequiredLength = 6;
+        options.Password.RequireDigit = false;
+        options.Password.RequireLowercase = false;
+        options.Password.RequireUppercase = false;
+        options.Password.RequireNonAlphanumeric = false;
         options.Lockout.MaxFailedAccessAttempts = 5;
         options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
         options.User.RequireUniqueEmail = true;
@@ -253,15 +253,13 @@ static async Task InitializeAdministratorAsync(IServiceProvider services)
     Console.Write("Administrator-E-Mail: ");
     var email = Console.ReadLine()?.Trim();
     if (string.IsNullOrWhiteSpace(email) || !email.Contains('@')) throw new InvalidOperationException("Ungültige E-Mail-Adresse.");
-    Console.Write("Neues Kennwort (mind. 12 Zeichen, Groß-/Kleinbuchstabe, Zahl, Sonderzeichen): ");
+    Console.Write("Neues Kennwort (mindestens 6 Zeichen): ");
     var password = ReadSecret();
     Console.WriteLine();
     Console.Write("Kennwort wiederholen: ");
     var confirmation = ReadSecret();
     Console.WriteLine();
-    if (password.Length < 12 || password != confirmation) throw new InvalidOperationException("Kennwort ist zu kurz oder stimmt nicht überein.");
-    if (!password.Any(char.IsUpper) || !password.Any(char.IsLower) || !password.Any(char.IsDigit) || !password.Any(c => !char.IsLetterOrDigit(c)))
-        throw new InvalidOperationException("Kennwort benötigt mindestens einen Großbuchstaben, Kleinbuchstaben, eine Zahl und ein Sonderzeichen.");
+    if (password.Length < 6 || password != confirmation) throw new InvalidOperationException("Kennwort muss mindestens 6 Zeichen lang sein und mit der Wiederholung übereinstimmen.");
     var user = new PortalUser { UserName = email, Email = email, EmailConfirmed = true, CreatedUtc = DateTimeOffset.UtcNow };
     var result = await users.CreateAsync(user, password);
     if (!result.Succeeded) throw new InvalidOperationException(string.Join("; ", result.Errors.Select(x => x.Description)));

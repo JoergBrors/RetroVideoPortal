@@ -11,6 +11,8 @@ Voraussetzungen: Docker Desktop mit Compose und eine freigegebene lokale Arbeits
 3. Öffnen: Portal [http://localhost:8080](http://localhost:8080), Mailpit [http://localhost:8025](http://localhost:8025), Healthcheck [http://localhost:8080/health](http://localhost:8080/health). Azurite verwendet lokal die Hostports 11000–11002.
 4. Anmelden auf der Portal-Startseite. Als Admin können Sie unter „Benutzer & System“ weitere Uploader/Admins anlegen. Ein temporäres Kennwort wird einmalig angezeigt und muss beim ersten Login geändert werden.
 
+Kennwörter müssen mindestens sechs Zeichen lang sein; Groß-/Kleinbuchstaben, Zahlen und Sonderzeichen sind frei wählbar.
+
 Stoppen: `docker compose down`. Die Daten bleiben in den Docker-Volumes. Vollständiges Zurücksetzen (löscht Benutzer, Videos und lokale Postfächer): `docker compose down -v`.
 
 ## Funktionen in 0.1.0

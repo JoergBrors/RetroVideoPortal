@@ -4,7 +4,7 @@
 
 1. .NET 10 SDK und Docker Desktop/Compose installieren.
 2. `.env.example` als `.env` kopieren.
-3. `./scripts/init-admin.ps1` in PowerShell (oder `./scripts/init-admin.sh` in Bash) startet den lokalen Stack und richtet den ersten Admin interaktiv ein. Das Kennwort braucht mindestens 12 Zeichen, Groß- und Kleinbuchstaben, eine Zahl und ein Sonderzeichen.
+3. `./scripts/init-admin.ps1` in PowerShell (oder `./scripts/init-admin.sh` in Bash) startet den lokalen Stack und richtet den ersten Admin interaktiv ein. Das Kennwort muss mindestens 6 Zeichen lang sein; weitere Zeichenregeln gibt es nicht.
 
 ## Änderung prüfen
 

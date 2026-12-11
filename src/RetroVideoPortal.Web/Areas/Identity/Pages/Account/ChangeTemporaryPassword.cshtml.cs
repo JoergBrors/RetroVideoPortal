@@ -33,7 +33,7 @@ public sealed class ChangeTemporaryPasswordModel(UserManager<PortalUser> users, 
     public sealed class PasswordInput
     {
         [Required] public string CurrentPassword { get; set; } = "";
-        [Required, MinLength(12)] public string NewPassword { get; set; } = "";
+        [Required, MinLength(6)] public string NewPassword { get; set; } = "";
         [Required] public string ConfirmPassword { get; set; } = "";
     }
 }

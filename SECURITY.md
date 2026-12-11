@@ -7,6 +7,7 @@
 ## Schutzmechanismen
 
 - Identity-Kennwörter werden gehasht, Loginversuche gesperrt; temporäre Konten müssen beim ersten Login das Kennwort ändern.
+- Die lokale Kennwortregel verlangt sechs Zeichen, ohne Zeichenklassen-Pflicht. Für öffentlichen Betrieb separat eine passende Richtlinie bewerten.
 - Freigabelink-Tokens werden nur gehasht gespeichert. OTP-Werte werden als HMAC gespeichert, laufen nach zehn Minuten ab und sind nach höchstens fünf Fehlversuchen gesperrt.
 - Blobcontainer sind privat. Uploads verwenden befristete SAS-Rechte für temporäre Blobs; der Server prüft Dateigröße, MP4-Brand und SHA-256 vor der Übernahme.
 - Abspielzugriff verwendet geschützte kurzlebige Tickets und einen Portal-Proxy mit Range-Unterstützung. Jede neue Anfrage prüft den Widerruf erneut.

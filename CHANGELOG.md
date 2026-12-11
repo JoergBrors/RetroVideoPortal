@@ -9,6 +9,7 @@
 - Integrierter HTML5-Player und kurzlebige Streaming-URL für externe Player mit Range-Unterstützung und Widerrufsprüfung.
 - Docker Compose für Portal, Azurite und Mailpit; persistente Volumes, Healthcheck und interaktives Administrator-Erstsetup.
 - Unit-Tests für erlaubte MP4-Brands, MOV/QuickTime-Ablehnung und ISO-BMFF-Boxfehler; Dokumentation aktualisiert.
+- Kennwortrichtlinie auf mindestens sechs Zeichen ohne Pflicht-Zeichenklassen gesetzt; Erstadmin-Prompt und erzwungener Kennwortwechsel zeigen dieselbe Regel.
 
 ## 0.0.1 — Klickdummy
 
