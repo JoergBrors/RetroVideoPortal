@@ -253,13 +253,15 @@ static async Task InitializeAdministratorAsync(IServiceProvider services)
     Console.Write("Administrator-E-Mail: ");
     var email = Console.ReadLine()?.Trim();
     if (string.IsNullOrWhiteSpace(email) || !email.Contains('@')) throw new InvalidOperationException("Ungültige E-Mail-Adresse.");
-    Console.Write("Neues Kennwort (mind. 12 Zeichen): ");
+    Console.Write("Neues Kennwort (mind. 12 Zeichen, Groß-/Kleinbuchstabe, Zahl, Sonderzeichen): ");
     var password = ReadSecret();
     Console.WriteLine();
     Console.Write("Kennwort wiederholen: ");
     var confirmation = ReadSecret();
     Console.WriteLine();
     if (password.Length < 12 || password != confirmation) throw new InvalidOperationException("Kennwort ist zu kurz oder stimmt nicht überein.");
+    if (!password.Any(char.IsUpper) || !password.Any(char.IsLower) || !password.Any(char.IsDigit) || !password.Any(c => !char.IsLetterOrDigit(c)))
+        throw new InvalidOperationException("Kennwort benötigt mindestens einen Großbuchstaben, Kleinbuchstaben, eine Zahl und ein Sonderzeichen.");
     var user = new PortalUser { UserName = email, Email = email, EmailConfirmed = true, CreatedUtc = DateTimeOffset.UtcNow };
     var result = await users.CreateAsync(user, password);
     if (!result.Succeeded) throw new InvalidOperationException(string.Join("; ", result.Errors.Select(x => x.Description)));
