@@ -1,5 +1,18 @@
 # Changelog
 
+## Unveröffentlicht — Korrekturen Upload und Download (Review)
+
+- Testprojekt an die asynchrone SAS-API angepasst; der CI-Build war seit `8ae1562` wegen nicht mehr existierender `CreateWriteSas`/`CreateReadSas`/`CreateDownloadSas`-Aufrufe rot.
+- SAS-Erneuerung scheiterte mit HTTP 400, wenn gleichzeitig eine Fortschrittsmeldung dieselbe Sitzungszeile aktualisierte; der Upload brach dann ab. Jetzt kurzer optimistischer Retry, gespeicherter SAS-Ablauf wird nie verkürzt.
+- Automatische Bereinigung vor jedem neuen Upload löschte Stagingblobs ohne Retention und auch von FAILED-Sitzungen, die als fortsetzbar angezeigt werden. Sie markiert jetzt nur abgelaufene Sitzungen; Blobs löscht ausschließlich der Cleanup-Dienst (letzte SAS + Retention).
+- `/complete` kennzeichnet echte MP4-/Größenprüffehler mit `code = VALIDATION_FAILED`. Der Browser verwirft die Sitzung nur noch dann, nicht mehr bei Parallel-/Statuskonflikten.
+- Blockgröße wird pro Upload-Sitzung im Browser festgehalten, damit eine geänderte Admin-Blockgröße bestätigte Blöcke beim Fortsetzen nicht falschen Byte-Bereichen zuordnet.
+- Abgelaufene Upload-SAS wird pro Block einmal erneuert, auch wenn der 403 nicht beim ersten Versuch auftritt.
+- Download-SAS signiert `Content-Disposition` mit dem ursprünglichen Dateinamen (RFC 5987) statt des internen Blobnamens.
+- Streaming-Link wird nach Wiedergabeende weiter erneuert; vorher beendete die SAS-Erneuerung den Player nach ENDED.
+- `pagehide` sendet keinen serverseitig unzulässigen Status `Interrupted` mehr.
+- Mindestlebensdauer für Playback-/Download-SAS auf 2 Minuten angehoben; mit 1 Minute wurde jede SAS als abgelaufen abgelehnt.
+
 ## Unveröffentlicht — sichere SAS-Uploads und unveränderliche Videoversionen
 
 - Upload-SAS ist blobgebunden auf serverseitigen Stagingpfad begrenzt; Lebensdauer 30 Minuten, Verlängerung höchstens 120 Minuten ab Sitzungsstart.

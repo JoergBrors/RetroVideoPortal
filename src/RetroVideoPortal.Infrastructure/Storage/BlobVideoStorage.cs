@@ -23,8 +23,8 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
     private readonly int _uploadSasMinutes = Math.Clamp(configuration.GetValue("Storage:Sas:UploadLifetimeMinutes", 30), 5, 120);
     private readonly int _uploadMaximumLifetimeMinutes = Math.Clamp(configuration.GetValue("Storage:Sas:UploadMaximumLifetimeMinutes", 120), 5, 1440);
     private readonly int _copySourceSasMinutes = Math.Clamp(configuration.GetValue("Storage:Sas:CopySourceLifetimeMinutes", 120), 10, 720);
-    private readonly int _playbackSasMinutes = Math.Clamp(configuration.GetValue("Storage:Sas:PlaybackLifetimeMinutes", configuration.GetValue("Playback:SasMinutes", 15)), 1, 120);
-    private readonly int _downloadSasMinutes = Math.Clamp(configuration.GetValue("Storage:Sas:DownloadLifetimeMinutes", 15), 1, 120);
+    private readonly int _playbackSasMinutes = Math.Clamp(configuration.GetValue("Storage:Sas:PlaybackLifetimeMinutes", configuration.GetValue("Playback:SasMinutes", 15)), 2, 120);
+    private readonly int _downloadSasMinutes = Math.Clamp(configuration.GetValue("Storage:Sas:DownloadLifetimeMinutes", 15), 2, 120);
     private readonly bool _requireHttps = configuration.GetValue("Storage:Sas:RequireHttps", true);
     private readonly bool _useEntra = string.Equals(configuration["Storage:AuthMode"], "Entra", StringComparison.OrdinalIgnoreCase);
 
@@ -85,12 +85,32 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
     }
 
     public Task<Uri> CreateReadSasAsync(string videoBlobName, DateTimeOffset shareExpiresUtc, Action<DateTimeOffset> setExpiry, CancellationToken ct = default)
-        => CreateReadSasAsync(videoBlobName, shareExpiresUtc, download: false, setExpiry, ct);
+        => CreateReadSasAsync(videoBlobName, shareExpiresUtc, download: false, null, setExpiry, ct);
 
-    public Task<Uri> CreateDownloadSasAsync(string videoBlobName, DateTimeOffset shareExpiresUtc, Action<DateTimeOffset> setExpiry, CancellationToken ct = default)
-        => CreateReadSasAsync(videoBlobName, shareExpiresUtc, download: true, setExpiry, ct);
+    public Task<Uri> CreateDownloadSasAsync(string videoBlobName, DateTimeOffset shareExpiresUtc, Action<DateTimeOffset> setExpiry, CancellationToken ct = default, string? downloadFileName = null)
+        => CreateReadSasAsync(videoBlobName, shareExpiresUtc, download: true, downloadFileName, setExpiry, ct);
 
-    private async Task<Uri> CreateReadSasAsync(string videoBlobName, DateTimeOffset shareExpiresUtc, bool download, Action<DateTimeOffset> setExpiry, CancellationToken ct)
+    /// <summary>
+    /// Builds the signed Content-Disposition for downloads. Without a filename the
+    /// browser would save the internal blob name (for example version-001.mp4).
+    /// </summary>
+    public static string AttachmentDisposition(string? fileName)
+    {
+        var name = Path.GetFileName(fileName ?? "").Trim();
+        name = new string(name.Where(c => !char.IsControl(c) && c is not ('"' or '\\' or ';' or '/')).ToArray());
+        if (name.Length > 150) name = name[..(char.IsHighSurrogate(name[149]) ? 149 : 150)];
+        if (string.IsNullOrWhiteSpace(name)) return "attachment";
+        var ascii = new string(name.Select(c => c is >= ' ' and <= '~' ? c : '_').ToArray());
+        return $"attachment; filename=\"{ascii}\"; filename*=UTF-8''{EncodeRfc5987(name)}";
+    }
+
+    private static string EncodeRfc5987(string value)
+    {
+        // Uri.EscapeDataString leaves ' ( ) * unescaped; they are not RFC 5987 attr-chars.
+        return Uri.EscapeDataString(value).Replace("'", "%27").Replace("(", "%28").Replace(")", "%29").Replace("*", "%2A");
+    }
+
+    private async Task<Uri> CreateReadSasAsync(string videoBlobName, DateTimeOffset shareExpiresUtc, bool download, string? downloadFileName, Action<DateTimeOffset> setExpiry, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
         var requestedLifetime = download ? _downloadSasMinutes : _playbackSasMinutes;
@@ -105,7 +125,7 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
             StartsOn = now.AddMinutes(-1),
             ExpiresOn = expiresUtc,
             Protocol = _requireHttps ? SasProtocol.Https : SasProtocol.HttpsAndHttp,
-            ContentDisposition = download ? "attachment" : null
+            ContentDisposition = download ? AttachmentDisposition(downloadFileName) : null
         };
         sas.SetPermissions(BlobSasPermissions.Read);
         return ToBrowserUri(await GenerateSasUriAsync(VideoBlob(videoBlobName), sas, ct));

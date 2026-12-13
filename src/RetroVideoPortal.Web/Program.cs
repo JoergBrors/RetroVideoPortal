@@ -313,8 +313,12 @@ app.MapPost("/api/uploads/{id}/complete", async (string id, HttpContext http, IA
             return Results.Problem("Der Storage-Server unterstützt die benötigte serverseitige Kopieroperation nicht (APINotImplemented). Die Datei wurde nicht freigegeben; bitte Azurite aktualisieren oder Azure Blob Storage verwenden.", statusCode: StatusCodes.Status502BadGateway);
         return Results.Problem("Die Videoprüfung konnte Storage-seitig nicht abgeschlossen werden. Bitte Fortsetzen wählen; die bestätigten Upload-Blöcke bleiben erhalten.", statusCode: StatusCodes.Status502BadGateway);
     }
-    catch (Exception e) when (e is InvalidDataException or InvalidOperationException or KeyNotFoundException or IOException)
-    { return Results.BadRequest(new { error = e.Message }); }
+    // Only a definitive content/size check failure lets the browser discard the session.
+    // Concurrency, state or transient storage-consistency errors keep the upload resumable.
+    catch (InvalidDataException e)
+    { return Results.BadRequest(new { error = e.Message, code = "VALIDATION_FAILED" }); }
+    catch (Exception e) when (e is InvalidOperationException or KeyNotFoundException or IOException)
+    { return Results.BadRequest(new { error = e.Message, code = "FINALIZATION_NOT_POSSIBLE" }); }
 }).RequireAuthorization("Uploader").RequireRateLimiting("upload-finalize");
 
 app.MapGet("/api/uploads/{id}/status", async (string id, HttpContext http, UserManager<PortalUser> users,
@@ -361,7 +365,7 @@ app.MapGet("/watch/{shareId}/download", async (string shareId, HttpContext http,
     if (share is null || share.Status != ShareStatus.Active) return Results.StatusCode(StatusCodes.Status410Gone);
     var video = await store.GetVideoAsync(share.OwnerId, share.VideoVersionId, ct);
     if (video is null || video.Id != share.VideoVersionId) return Results.NotFound();
-    var target = await blobs.CreateDownloadSasAsync(video.BlobName, share.ExpiresUtc, _ => { }, ct);
+    var target = await blobs.CreateDownloadSasAsync(video.BlobName, share.ExpiresUtc, _ => { }, ct, video.FileName);
     return Results.Redirect(target.ToString(), permanent: false, preserveMethod: false);
 }).AllowAnonymous().RequireRateLimiting("general-api");
 

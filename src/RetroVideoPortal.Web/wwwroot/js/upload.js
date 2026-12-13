@@ -252,7 +252,7 @@
     async function putBlockWithRetry(index) {
         const block = file.slice(index * currentBlockSize, Math.min(file.size, (index + 1) * currentBlockSize));
         const retryKey = 'block:' + blockId(index);
-        let lastError;
+        let lastError, sasRefreshed = false;
         const maxRetries = settings?.maxRetries ?? 5;
         for (let attempt = 0; attempt <= maxRetries; attempt++) {
             if (cancelled || paused) throw new Error('Upload unterbrochen.');
@@ -264,7 +264,10 @@
                 if (error.networkError) throw error;
                 if (error.status === 429 && error.retryAfterMs !== undefined)
                     storageRetryNotBefore.set(retryKey, Math.max(storageRetryNotBefore.get(retryKey) || 0, Date.now() + error.retryAfterMs));
-                if (error.status === 403 && attempt === 0) {
+                // An expired upload SAS can surface on any attempt (long uploads, earlier 5xx);
+                // renew it once per block instead of only on the first attempt.
+                if (error.status === 403 && !sasRefreshed) {
+                    sasRefreshed = true;
                     await refreshUploadSas();
                     continue;
                 }
@@ -296,7 +299,7 @@
     async function commitBlocksWithRetry() {
         const retryKey = 'blocklist';
         const maxRetries = settings?.maxRetries ?? 5;
-        let lastError;
+        let lastError, sasRefreshed = false;
         for (let attempt = 0; attempt <= maxRetries; attempt++) {
             const deferredUntil = storageRetryNotBefore.get(retryKey) || 0;
             if (deferredUntil > Date.now()) await delay(deferredUntil - Date.now());
@@ -306,7 +309,7 @@
                 if (error.networkError) throw error;
                 if (error.status === 429 && error.retryAfterMs !== undefined)
                     storageRetryNotBefore.set(retryKey, Math.max(storageRetryNotBefore.get(retryKey) || 0, Date.now() + error.retryAfterMs));
-                if (error.status === 403 && attempt === 0) { await refreshUploadSas(); continue; }
+                if (error.status === 403 && !sasRefreshed) { sasRefreshed = true; await refreshUploadSas(); continue; }
                 if (error.status && error.status < 500 && error.status !== 408 && error.status !== 429) throw error;
                 if (attempt < maxRetries) await delay(error.retryAfterMs ?? backoffMs(attempt));
             }
@@ -317,6 +320,7 @@
         if (progressTimer) { window.clearTimeout(progressTimer); progressTimer = 0; }
         pollingController?.abort(); pollingController = null;
         const wasSize = file?.size || expectedSize;
+        forgetBlockSize(uploadId);
         sessionStorage.removeItem('rvp-upload-id'); uploadId = null;
         sessionStorage.setItem('rvp-upload-success', JSON.stringify({ fileName: file?.name || 'Video', size: wasSize }));
         $('uploadProgress').value = 100; $('progressText').textContent = 'Übertragung: 100%'; $('uploadDone').hidden = false;
@@ -413,12 +417,21 @@
         const result = await readResponse(response);
         const error = new Error(result.error || result.detail || result.title || 'Die Finalisierung konnte noch nicht bestätigt werden.');
         error.status = response.status;
-        error.validationFailure = response.status === 400;
+        // Only a definitive MP4/size check failure discards the session. Other 400 answers
+        // (parallel change, state conflict, storage consistency) keep it resumable.
+        error.validationFailure = response.status === 400 && result.code === 'VALIDATION_FAILED';
         error.phase = response.status === 400 || response.status === 502 ? 'verification' : 'portal-communication';
         throw error;
     }
+    function blockSizeKey(id) { return 'rvp-upload-block-size:' + id; }
+    function forgetBlockSize(id) { if (id) sessionStorage.removeItem(blockSizeKey(id)); }
     async function uploadBlocks(settings) {
-        currentBlockSize = settings.blockSizeBytes;
+        // Block IDs encode only the block index. If an administrator changes the block size
+        // between start and resume, already staged blocks would cover other byte ranges.
+        // Keep the block size that was used when this session started.
+        const storedBlockSize = Number(sessionStorage.getItem(blockSizeKey(uploadId)));
+        currentBlockSize = Number.isInteger(storedBlockSize) && storedBlockSize > 0 ? storedBlockSize : settings.blockSizeBytes;
+        sessionStorage.setItem(blockSizeKey(uploadId), String(currentBlockSize));
         total = Math.ceil(file.size / currentBlockSize); startedAt = Date.now(); paused = false; cancelled = false;
         const queue = Array.from({ length: total }, (_, i) => i).filter(i => !completed.has(blockId(i)));
         let next = 0; let firstError = null;
@@ -489,6 +502,7 @@
                     try { await fetch('/api/uploads/' + encodeURIComponent(uploadId), { method: 'DELETE', headers: { 'X-CSRF-TOKEN': formToken }, credentials: 'same-origin' }); }
                     catch { /* Expired sessions are removed by cleanup. */ }
                 }
+                forgetBlockSize(uploadId);
                 uploadId = null;
                 sessionStorage.removeItem('rvp-upload-id');
                 file = null;
@@ -511,7 +525,8 @@
         finally {
             operationRunning = false;
             $('startButton').disabled = !file || !$('uploadDone').hidden;
-            $('resumeButton').disabled = !uploadId || !file;
+            // A committed blob can be finalized again without re-selecting the file.
+            $('resumeButton').disabled = !uploadId || (!file && !blobCommitted);
             $('pauseButton').disabled = true;
             $('cancelButton').disabled = !uploadId || blobCommitted;
         }
@@ -521,6 +536,7 @@
         cancelled = true; paused = true;
         for (const xhr of active.keys()) xhr.abort();
         pollingController?.abort();
+        forgetBlockSize(uploadId);
         sessionStorage.removeItem('rvp-upload-id');
         sessionStorage.removeItem('rvp-upload-success');
     });
@@ -534,7 +550,7 @@
             try { await fetch('/api/uploads/' + encodeURIComponent(uploadId), { method: 'DELETE', headers: { 'X-CSRF-TOKEN': formToken }, credentials: 'same-origin' }); }
             catch { /* Session expiry cleanup removes the temporary blob if offline. */ }
         }
-    sessionStorage.removeItem('rvp-upload-id'); uploadId = null; completed.clear(); $('uploadProgress').value = 0; setStatus('Upload abgebrochen. Temporäre Daten werden nach Ablauf der SAS-Berechtigung und der Aufbewahrungsfrist bereinigt.');
+    forgetBlockSize(uploadId); sessionStorage.removeItem('rvp-upload-id'); uploadId = null; completed.clear(); $('uploadProgress').value = 0; setStatus('Upload abgebrochen. Temporäre Daten werden nach Ablauf der SAS-Berechtigung und der Aufbewahrungsfrist bereinigt.');
     });
     $('cancelButton').addEventListener('click', () => { $('pauseButton').disabled = true; $('resumeButton').disabled = true; $('cancelButton').disabled = true; });
     window.addEventListener('pagehide', () => { pageActive = false; pollingController?.abort(); });

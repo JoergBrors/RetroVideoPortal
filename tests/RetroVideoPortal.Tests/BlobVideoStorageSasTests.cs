@@ -9,11 +9,12 @@ namespace RetroVideoPortal.Tests;
 public sealed class BlobVideoStorageSasTests
 {
     [Fact]
-    public void UploadSasIsBlobScopedWriteOnlyHttpsAndShortLived()
+    public async Task UploadSasIsBlobScopedWriteOnlyHttpsAndShortLived()
     {
         var storage = CreateStorage(uploadMinutes: 30, maxMinutes: 120, https: true);
         var now = DateTimeOffset.UtcNow;
-        var uri = storage.CreateWriteSas("random-upload-id/source.mp4", now, now, out var expires);
+        var expires = DateTimeOffset.MinValue;
+        var uri = await storage.CreateWriteSasAsync("random-upload-id/source.mp4", now, now, value => expires = value);
         var query = Query(uri);
 
         Assert.EndsWith("/video-uploads/random-upload-id/source.mp4", uri.AbsolutePath, StringComparison.Ordinal);
@@ -27,25 +28,26 @@ public sealed class BlobVideoStorageSasTests
     }
 
     [Fact]
-    public void UploadSasRenewalCannotExceedMaximumLifetimeFromSessionCreation()
+    public async Task UploadSasRenewalCannotExceedMaximumLifetimeFromSessionCreation()
     {
         var storage = CreateStorage(uploadMinutes: 30, maxMinutes: 120);
         var created = DateTimeOffset.UtcNow.AddMinutes(-90);
         var now = DateTimeOffset.UtcNow;
+        var expires = DateTimeOffset.MinValue;
 
-        _ = storage.CreateWriteSas("id/source.mp4", now, created, out var expires);
+        _ = await storage.CreateWriteSasAsync("id/source.mp4", now, created, value => expires = value);
         Assert.InRange((expires - created).TotalMinutes, 119, 121);
-        Assert.Throws<InvalidOperationException>(() =>
-            storage.CreateWriteSas("id/source.mp4", created.AddMinutes(121), created, out _));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            storage.CreateWriteSasAsync("id/source.mp4", created.AddMinutes(121), created, _ => { }));
     }
 
     [Fact]
-    public void PlaybackAndDownloadSasAreReadOnlyForFinalizedBlob()
+    public async Task PlaybackAndDownloadSasAreReadOnlyForFinalizedBlob()
     {
         var storage = CreateStorage();
         var expiry = DateTimeOffset.UtcNow.AddHours(1);
-        var playback = Query(storage.CreateReadSas("id/version-001.mp4", expiry, out _));
-        var download = Query(storage.CreateDownloadSas("id/version-001.mp4", expiry, out _));
+        var playback = Query(await storage.CreateReadSasAsync("id/version-001.mp4", expiry, _ => { }));
+        var download = Query(await storage.CreateDownloadSasAsync("id/version-001.mp4", expiry, _ => { }));
 
         Assert.Equal("b", playback["sr"]);
         Assert.Equal("r", playback["sp"]);
@@ -55,7 +57,36 @@ public sealed class BlobVideoStorageSasTests
         Assert.Equal("attachment", download["rscd"]);
     }
 
-    private static BlobVideoStorage CreateStorage(int uploadMinutes = 30, int maxMinutes = 120, bool https = true)
+    [Fact]
+    public async Task DownloadSasCarriesOriginalFileNameInSignedContentDisposition()
+    {
+        var storage = CreateStorage();
+        var expiry = DateTimeOffset.UtcNow.AddHours(1);
+        var download = Query(await storage.CreateDownloadSasAsync("id/version-001.mp4", expiry, _ => { }, default, "Urlaub \"Ölberg\".mp4"));
+
+        Assert.Equal("attachment; filename=\"Urlaub _lberg.mp4\"; filename*=UTF-8''Urlaub%20%C3%96lberg.mp4", download["rscd"]);
+    }
+
+    [Theory]
+    [InlineData(null, "attachment")]
+    [InlineData("", "attachment")]
+    [InlineData("../\u0001", "attachment")]
+    [InlineData("it's (1).mp4", "attachment; filename=\"it's (1).mp4\"; filename*=UTF-8''it%27s%20%281%29.mp4")]
+    public void AttachmentDispositionIsSanitized(string? fileName, string expected)
+        => Assert.Equal(expected, BlobVideoStorage.AttachmentDisposition(fileName));
+
+    [Fact]
+    public async Task MinimumReadSasLifetimeStillProducesAValidSas()
+    {
+        var storage = CreateStorage(extra: new() { ["Storage:Sas:PlaybackLifetimeMinutes"] = "1", ["Storage:Sas:DownloadLifetimeMinutes"] = "1" });
+        var expiry = DateTimeOffset.UtcNow.AddHours(1);
+        var expires = DateTimeOffset.MinValue;
+        _ = await storage.CreateReadSasAsync("id/version-001.mp4", expiry, value => expires = value);
+        Assert.True(expires > DateTimeOffset.UtcNow);
+        _ = await storage.CreateDownloadSasAsync("id/version-001.mp4", expiry, _ => { });
+    }
+
+    private static BlobVideoStorage CreateStorage(int uploadMinutes = 30, int maxMinutes = 120, bool https = true, Dictionary<string, string?>? extra = null)
     {
         var values = new Dictionary<string, string?>
         {
@@ -65,6 +96,7 @@ public sealed class BlobVideoStorageSasTests
             ["Storage:Sas:UploadMaximumLifetimeMinutes"] = maxMinutes.ToString(),
             ["Storage:Sas:RequireHttps"] = https.ToString()
         };
+        foreach (var (key, value) in extra ?? []) values[key] = value;
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         var service = new BlobServiceClient("UseDevelopmentStorage=true");
         return new BlobVideoStorage(service, configuration, NullLogger<BlobVideoStorage>.Instance);

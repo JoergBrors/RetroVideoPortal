@@ -79,18 +79,29 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
 
     public async Task<UploadSasResponse> CreateUploadSasAsync(string ownerId, string uploadId, CancellationToken ct)
     {
-        var session = await store.GetUploadSessionAsync(ownerId, uploadId, ct)
-            ?? throw new KeyNotFoundException("Die Upload-Sitzung wurde nicht gefunden.");
-        if (session.ExpiresUtc <= DateTimeOffset.UtcNow || session.Status != UploadStatus.Uploading)
-            throw new InvalidOperationException("Für diese Upload-Sitzung kann keine Upload-SAS ausgestellt werden.");
-        var now = DateTimeOffset.UtcNow;
-        var expires = DateTimeOffset.MinValue;
-        var sas = await blobs.CreateWriteSasAsync(session.TempBlobName, now, session.CreatedUtc, value => expires = value, ct);
-        var uploaded = await blobs.ListUncommittedBlockIdsAsync(session.TempBlobName, ct);
-        if (!await store.UpdateUploadSessionAsync(session, session with { SasExpiresUtc = expires }, ct))
-            throw new InvalidOperationException("Die Upload-Sitzung wurde parallel geändert. Bitte SAS erneut anfordern.");
-        logger.LogInformation("Upload.SasIssued UploadId {UploadId} ExpiresUtc {ExpiresUtc}", session.Id, expires);
-        return new UploadSasResponse(sas.ToString(), expires, uploaded);
+        // Progress reports update the same session row while blocks are transferred.
+        // Persist the SAS expiry with a short optimistic retry so a concurrent progress
+        // report cannot make an SAS renewal fail and abort the running upload.
+        for (var attempt = 0; ; attempt++)
+        {
+            var session = await store.GetUploadSessionAsync(ownerId, uploadId, ct)
+                ?? throw new KeyNotFoundException("Die Upload-Sitzung wurde nicht gefunden.");
+            if (session.ExpiresUtc <= DateTimeOffset.UtcNow || session.Status != UploadStatus.Uploading)
+                throw new InvalidOperationException("Für diese Upload-Sitzung kann keine Upload-SAS ausgestellt werden.");
+            var now = DateTimeOffset.UtcNow;
+            var expires = DateTimeOffset.MinValue;
+            var sas = await blobs.CreateWriteSasAsync(session.TempBlobName, now, session.CreatedUtc, value => expires = value, ct);
+            // Never shorten the recorded expiry of an SAS that was already handed out.
+            var recordedExpiry = session.SasExpiresUtc is { } previous && previous > expires ? previous : expires;
+            if (!await store.UpdateUploadSessionAsync(session, session with { SasExpiresUtc = recordedExpiry }, ct))
+            {
+                if (attempt < 4) continue;
+                throw new InvalidOperationException("Die Upload-Sitzung wurde parallel geändert. Bitte SAS erneut anfordern.");
+            }
+            var uploaded = await blobs.ListUncommittedBlockIdsAsync(session.TempBlobName, ct);
+            logger.LogInformation("Upload.SasIssued UploadId {UploadId} ExpiresUtc {ExpiresUtc}", session.Id, expires);
+            return new UploadSasResponse(sas.ToString(), expires, uploaded);
+        }
     }
 
     public async Task<VideoVersion> CompleteAsync(string ownerId, string uploadId, CancellationToken ct)
@@ -285,9 +296,18 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
         foreach (var session in sessions)
         {
             if (session.Status is UploadStatus.Verifying or UploadStatus.Finalizing or UploadStatus.Validating) continue;
-            if (!cancelIncomplete && session.SasExpiresUtc is { } sasExpiry && sasExpiry > now) continue;
             var terminal = session.Status is UploadStatus.Completed or UploadStatus.Finalized or UploadStatus.Cancelled or UploadStatus.Expired or UploadStatus.Failed;
-            if (!terminal && !cancelIncomplete && session.ExpiresUtc > now) continue;
+            if (!cancelIncomplete)
+            {
+                // Automatic housekeeping before a new upload only closes expired sessions.
+                // Staging blobs are deleted exclusively by UploadCleanupService after the
+                // last upload SAS plus retention. FAILED sessions stay resumable: deleting
+                // their staging blob here would break "Fortsetzen" for the finalization.
+                if (!terminal && session.ExpiresUtc <= now)
+                    await store.UpdateUploadSessionAsync(session, session with
+                        { Status = UploadStatus.Expired, FailureReasonCode = "SESSION_EXPIRED" }, ct);
+                continue;
+            }
             if (!terminal && !await store.UpdateUploadSessionAsync(session, session with
                 { Status = cancelIncomplete ? UploadStatus.Cancelled : UploadStatus.Expired,
                     FailureReasonCode = cancelIncomplete ? "USER_CLEARED_CACHE" : "SESSION_EXPIRED" }, ct)) continue;

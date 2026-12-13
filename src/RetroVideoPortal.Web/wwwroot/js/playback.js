@@ -128,7 +128,9 @@
     window.setInterval(() => {
         if (!document.hidden && !stopped && !video.ended) void sendHeartbeat();
     }, heartbeatSeconds * 1000);
-    window.addEventListener('pagehide', () => { state = 'Interrupted'; void sendHeartbeat(true); });
+    // INTERRUPTED is derived server-side from missing heartbeats; a client-claimed
+    // Interrupted state is rejected (HTTP 400). Send the last real state instead.
+    window.addEventListener('pagehide', () => { void sendHeartbeat(true); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) void sendHeartbeat(); });
 
     video.src = video.dataset.source;

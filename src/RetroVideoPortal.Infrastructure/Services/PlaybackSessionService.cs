@@ -93,7 +93,7 @@ public sealed class PlaybackSessionService(IPortalStore store, BlobVideoStorage 
         var session = await store.GetPlaybackSessionAsync(shareId, sessionId, ct);
         if (share is null || share.Status != ShareStatus.Active || session is null ||
             session.ExpiresUtc <= DateTimeOffset.UtcNow || session.Status is PlaybackStatus.Revoked or PlaybackStatus.Expired ||
-            session.Status == PlaybackStatus.Ended || session.VideoVersionId != share.VideoVersionId)
+            session.VideoVersionId != share.VideoVersionId)
             throw new InvalidOperationException("Die Freigabe oder Wiedergabesitzung ist nicht mehr aktiv.");
         var video = await store.GetVideoAsync(share.OwnerId, share.VideoVersionId, ct);
         if (video is null) throw new KeyNotFoundException("Die freigegebene Videoversion wurde nicht gefunden.");
