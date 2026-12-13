@@ -9,6 +9,8 @@ namespace RetroVideoPortal.Web.Pages.Upload;
 public sealed class IndexModel(IConfiguration configuration, UploadCoordinator uploads) : PageModel
 {
     public string UserQuotaText { get; private set; } = "10 GiB";
+    public bool IsEntraStorage => string.Equals(configuration["Storage:AuthMode"], "Entra", StringComparison.OrdinalIgnoreCase);
+    public string ConfiguredPortalOrigin => configuration["Portal:PublicOrigin"] ?? "http://localhost:8080";
 
     public void OnGet()
     {

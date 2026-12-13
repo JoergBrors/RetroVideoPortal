@@ -3,6 +3,7 @@
     const fileInput = $('videoFile');
     const drop = $('dropArea');
     const formToken = document.querySelector('input[name="__RequestVerificationToken"]')?.value;
+    if ($('uploadOrigin')) $('uploadOrigin').textContent = window.location.origin;
     let file = null, uploadId = sessionStorage.getItem('rvp-upload-id'), paused = false, cancelled = false, operationRunning = false, sasRefreshPromise = null;
     let active = new Map(), completed = new Set(), total = 0, currentBlockSize = 0, startedAt = 0, sasUrl = '', settings = null;
     let lastProgressSentAt = 0, progressTimer = 0, reportedBytes = 0, lastProgressValue = -1;
@@ -238,7 +239,11 @@
                     reject(error);
                 }
             };
-            xhr.onerror = () => { active.delete(xhr); updateProgress(); reject(new Error('Netzwerkfehler beim Upload-Block. Fortsetzen versucht bestätigte Blöcke beizubehalten.')); };
+            xhr.onerror = () => {
+                active.delete(xhr); updateProgress();
+                const error = new Error('Der Browser erreicht den Blob Storage nicht. Bei Azure bitte Blob-CORS für exakt ' + window.location.origin + ' erlauben (PUT, OPTIONS sowie content-type und x-ms-version). localhost und 127.0.0.1 sind verschiedene Origins.');
+                error.networkError = true; reject(error);
+            };
             xhr.ontimeout = () => { active.delete(xhr); updateProgress(); reject(new Error('Zeitlimit beim Upload-Block überschritten. Fortsetzen versucht bestätigte Blöcke beizubehalten.')); };
             xhr.onabort = () => { active.delete(xhr); updateProgress(); reject(new Error('Upload unterbrochen.')); };
             xhr.send(blob);
@@ -256,6 +261,7 @@
             try { await putBlock(sasUrl, block, index); storageRetryNotBefore.delete(retryKey); return; }
             catch (error) {
                 lastError = error;
+                if (error.networkError) throw error;
                 if (error.status === 429 && error.retryAfterMs !== undefined)
                     storageRetryNotBefore.set(retryKey, Math.max(storageRetryNotBefore.get(retryKey) || 0, Date.now() + error.retryAfterMs));
                 if (error.status === 403 && attempt === 0) {
@@ -281,7 +287,7 @@
                     reject(error);
                 }
             };
-            xhr.onerror = () => reject(new Error('Netzwerkfehler beim Finalisieren der Blöcke.'));
+            xhr.onerror = () => reject(Object.assign(new Error('Der Browser erreicht den Blob Storage beim Finalisieren nicht. Bitte Blob-CORS für exakt ' + window.location.origin + ' einschließlich PUT und OPTIONS prüfen.'), { networkError: true }));
             xhr.ontimeout = () => reject(new Error('Zeitlimit beim Finalisieren der Upload-Blöcke überschritten.'));
             const blocks = Array.from({ length: total }, (_, i) => '<Latest>' + blockId(i) + '</Latest>').join('');
             xhr.send('<?xml version="1.0" encoding="utf-8"?><BlockList>' + blocks + '</BlockList>');
@@ -297,6 +303,7 @@
             try { await commitBlocks(sasUrl); storageRetryNotBefore.delete(retryKey); return; }
             catch (error) {
                 lastError = error;
+                if (error.networkError) throw error;
                 if (error.status === 429 && error.retryAfterMs !== undefined)
                     storageRetryNotBefore.set(retryKey, Math.max(storageRetryNotBefore.get(retryKey) || 0, Date.now() + error.retryAfterMs));
                 if (error.status === 403 && attempt === 0) { await refreshUploadSas(); continue; }

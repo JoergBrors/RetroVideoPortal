@@ -31,6 +31,7 @@ public sealed class IndexModel(UserManager<PortalUser> users, RoleManager<Identi
     [BindProperty] public AzureInput Azure { get; set; } = new();
     public AzureIdentityStatus AzureStatus { get; private set; } = new("", "", "", "", "", "", false, null);
     public IReadOnlyList<AzureStorageAccountOption> StorageAccounts { get; private set; } = [];
+    public AzureStoragePermissionReport? PermissionReport { get; private set; }
 
     public async Task OnGetAsync() { Settings = ReadRuntimeConfiguration(); await LoadAsync(); }
 
@@ -185,6 +186,45 @@ public sealed class IndexModel(UserManager<PortalUser> users, RoleManager<Identi
         }
         catch (Exception e) when (e is InvalidOperationException or global::Azure.RequestFailedException or global::Azure.Identity.AuthenticationFailedException or HttpRequestException)
         { ModelState.AddModelError(string.Empty, e.Message); }
+        return await PageAfterLoadAsync();
+    }
+
+    public async Task<IActionResult> OnPostRefreshAndCheckStorageAsync(CancellationToken ct)
+    {
+        ModelState.Clear();
+        try
+        {
+            PermissionReport = await azureIdentity.TestEffectiveStoragePermissionsAsync(ct);
+            Notice = "Neuer Storage-Zugriffstoken erstellt. Die folgenden Prüfungen zeigen, welche Datenoperationen die Identität aktuell tatsächlich ausführen darf.";
+        }
+        catch (Exception e) when (e is InvalidOperationException or global::Azure.RequestFailedException or global::Azure.Identity.AuthenticationFailedException or HttpRequestException)
+        { ModelState.AddModelError(string.Empty, e.Message); }
+        return await PageAfterLoadAsync();
+    }
+
+    public async Task<IActionResult> OnPostUseLocalDevStorageAsync(CancellationToken ct)
+    {
+        ModelState.Clear();
+        try
+        {
+            await azureIdentity.SetStorageModeAsync("ConnectionString", ct);
+            Notice = "Lokaler Dev-Storage (Azurite) ausgewählt. Die Änderung wird nach dem Neustart des Portal-Containers wirksam.";
+            Response.OnCompleted(() => { lifetime.StopApplication(); return Task.CompletedTask; });
+        }
+        catch (InvalidOperationException e) { ModelState.AddModelError(string.Empty, e.Message); }
+        return await PageAfterLoadAsync();
+    }
+
+    public async Task<IActionResult> OnPostUseAzureStorageAsync(CancellationToken ct)
+    {
+        ModelState.Clear();
+        try
+        {
+            await azureIdentity.SetStorageModeAsync("Entra", ct);
+            Notice = "Azure Entra-Storage ausgewählt. Die Änderung wird nach dem Neustart des Portal-Containers wirksam.";
+            Response.OnCompleted(() => { lifetime.StopApplication(); return Task.CompletedTask; });
+        }
+        catch (InvalidOperationException e) { ModelState.AddModelError(string.Empty, e.Message); }
         return await PageAfterLoadAsync();
     }
 

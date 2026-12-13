@@ -120,6 +120,121 @@ public sealed class AzureStorageIdentityService(IConfiguration configuration, ID
         return new(true, true, results, $"Token erfolgreich erstellt; {results.Count} Storage-Konto/Konten gefunden.");
     }
 
+    public async Task<AzureStoragePermissionReport> TestEffectiveStoragePermissionsAsync(CancellationToken ct)
+    {
+        var state = ReadState();
+        if (string.IsNullOrWhiteSpace(state.AccountName))
+            throw new InvalidOperationException("Wählen Sie zuerst das Azure-Storage-Konto aus.");
+        var settingsPath = Path.Combine(_dataDirectory, "admin-settings.json");
+        var settings = File.Exists(settingsPath) ? JsonNode.Parse(await File.ReadAllTextAsync(settingsPath, ct)) as JsonObject : null;
+        var storage = settings?["Storage"] as JsonObject;
+        var blobEndpoint = storage?["BlobEndpoint"]?.GetValue<string>();
+        var tableEndpoint = storage?["TableEndpoint"]?.GetValue<string>();
+        if (string.IsNullOrWhiteSpace(blobEndpoint) || string.IsNullOrWhiteSpace(tableEndpoint))
+            throw new InvalidOperationException("Blob- oder Table-Endpunkt fehlt in der Storage-Konfiguration.");
+
+        // A new credential instance obtains a fresh short-lived access token. Client-credential
+        // and managed-identity flows do not issue a user refresh token.
+        var credential = CreateCredential();
+        var token = await credential.GetTokenAsync(new TokenRequestContext(["https://storage.azure.com/.default"]), ct);
+        var claims = ReadSafeTokenClaims(token.Token);
+        string? blobResult = null, delegationResult = null, tableReadResult = null, tableWriteResult = null;
+        var blobRead = false; var blobDelegation = false; var tableRead = false; var tableWrite = false;
+        try
+        {
+            var blob = new Azure.Storage.Blobs.BlobServiceClient(new Uri(blobEndpoint), credential);
+            var container = blob.GetBlobContainerClient(configuration["Storage:Containers:Uploads"] ?? "video-temp");
+            var exists = await container.ExistsAsync(ct);
+            if (!exists.Value) blobResult = "Upload-Container nicht gefunden";
+            else
+            {
+                await foreach (var _ in container.GetBlobsAsync(cancellationToken: ct).AsPages(pageSizeHint: 1)) break;
+                blobRead = true;
+                blobResult = "Container-Lesen erfolgreich";
+            }
+        }
+        catch (Exception e) when (e is global::Azure.RequestFailedException or global::Azure.Identity.AuthenticationFailedException or HttpRequestException)
+        { blobResult = FormatAzureFailure(e); }
+        try
+        {
+            var blob = new Azure.Storage.Blobs.BlobServiceClient(new Uri(blobEndpoint), credential);
+            await blob.GetUserDelegationKeyAsync(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(5), ct);
+            blobDelegation = true;
+            delegationResult = "User-Delegation-Key darf angefordert werden";
+        }
+        catch (Exception e) when (e is global::Azure.RequestFailedException or global::Azure.Identity.AuthenticationFailedException or HttpRequestException)
+        { delegationResult = FormatAzureFailure(e); }
+
+        var tables = new Azure.Data.Tables.TableServiceClient(new Uri(tableEndpoint), credential);
+        try
+        {
+            await foreach (var _ in tables.GetTableClient("Videos").QueryAsync<Azure.Data.Tables.TableEntity>(maxPerPage: 1, cancellationToken: ct)) break;
+            tableRead = true;
+            tableReadResult = "Videos-Tabelle lesen erfolgreich";
+        }
+        catch (Exception e) when (e is global::Azure.RequestFailedException or global::Azure.Identity.AuthenticationFailedException or HttpRequestException)
+        { tableReadResult = FormatAzureFailure(e); }
+        try
+        {
+            var probeTable = tables.GetTableClient("Videos");
+            var probe = new Azure.Data.Tables.TableEntity("portal-health", Guid.NewGuid().ToString("N")) { ["CreatedUtc"] = DateTimeOffset.UtcNow };
+            await probeTable.AddEntityAsync(probe, ct);
+            await probeTable.DeleteEntityAsync(probe.PartitionKey, probe.RowKey, cancellationToken: ct);
+            tableWrite = true;
+            tableWriteResult = "Testeintrag anlegen/löschen erfolgreich";
+        }
+        catch (Exception e) when (e is global::Azure.RequestFailedException or global::Azure.Identity.AuthenticationFailedException or HttpRequestException)
+        { tableWriteResult = FormatAzureFailure(e); }
+
+        WriteState(ReadState() with { LastTokenTestUtc = DateTimeOffset.UtcNow });
+        return new(state.AccountName, claims.TenantId, claims.ClientId, claims.ObjectId, token.ExpiresOn,
+            blobRead, blobResult ?? "nicht geprüft", blobDelegation, delegationResult ?? "nicht geprüft",
+            tableRead, tableReadResult ?? "nicht geprüft", tableWrite, tableWriteResult ?? "nicht geprüft");
+    }
+
+    public async Task SetStorageModeAsync(string mode, CancellationToken ct)
+    {
+        if (mode == "Entra")
+        {
+            var state = ReadState();
+            if (string.IsNullOrWhiteSpace(state.AccountName) || state.Mode is not ("Certificate" or "ManagedIdentity"))
+                throw new InvalidOperationException("Richten Sie zuerst eine Azure-Identität ein und verbinden Sie ein Storage-Konto.");
+            _ = CreateCredential();
+        }
+        else if (mode != "ConnectionString") throw new InvalidOperationException("Unbekannter Storage-Modus.");
+        var path = Path.Combine(_dataDirectory, "admin-settings.json");
+        var root = File.Exists(path) ? JsonNode.Parse(await File.ReadAllTextAsync(path, ct)) as JsonObject : new JsonObject();
+        root ??= new JsonObject();
+        var storage = root["Storage"] as JsonObject ?? new JsonObject();
+        root["Storage"] = storage;
+        storage["AuthMode"] = mode;
+        await WriteSettingsAsync(path, root, ct);
+    }
+
+    private static (string TenantId, string ClientId, string ObjectId) ReadSafeTokenClaims(string token)
+    {
+        try
+        {
+            var parts = token.Split('.');
+            var payload = parts.Length > 1 ? parts[1] : "";
+            payload = payload.Replace('-', '+').Replace('_', '/');
+            payload = payload.PadRight(payload.Length + (4 - payload.Length % 4) % 4, '=');
+            using var claims = JsonDocument.Parse(Convert.FromBase64String(payload));
+            string Claim(params string[] names)
+            {
+                foreach (var name in names)
+                    if (claims.RootElement.TryGetProperty(name, out var value)) return value.GetString() ?? "";
+                return "";
+            }
+            return (Claim("tid"), Claim("appid", "azp"), Claim("oid"));
+        }
+        catch (Exception e) when (e is FormatException or JsonException) { return ("", "", ""); }
+    }
+
+    private static string FormatAzureFailure(Exception exception) => exception is Azure.RequestFailedException requestFailed
+        ? $"HTTP {requestFailed.Status} / {requestFailed.ErrorCode ?? "Azure-Fehler"}"
+        : exception.GetType().Name;
+
     public async Task SelectStorageAsync(string subscriptionId, AzureStorageAccountOption account, CancellationToken ct, bool allowUnlisted = false)
     {
         var available = await TestIdentityAndListAccountsAsync(subscriptionId, ct);
@@ -223,3 +338,6 @@ public sealed record AzureIdentityStatus(string Mode, string TenantId, string Cl
     string AccountName, string Thumbprint, bool PrivateDownloadAvailable, DateTimeOffset? LastTokenTestUtc);
 public sealed record AzureStorageAccountOption(string Name, string ResourceGroup, string BlobEndpoint, string TableEndpoint);
 public sealed record AzureStorageDiscoveryResult(bool TokenCreated, bool CanList, IReadOnlyList<AzureStorageAccountOption> Accounts, string Message);
+public sealed record AzureStoragePermissionReport(string AccountName, string TenantId, string ClientId, string ObjectId,
+    DateTimeOffset ExpiresOn, bool BlobRead, string BlobReadResult, bool BlobDelegation, string BlobDelegationResult,
+    bool TableRead, string TableReadResult, bool TableWrite, string TableWriteResult);
