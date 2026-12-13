@@ -195,6 +195,9 @@ app.Use(async (context, next) =>
 {
     context.Response.Headers["Referrer-Policy"] = "no-referrer";
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    // Clickjacking/injection hardening that cannot break existing pages; a full script CSP needs a browser test first.
+    context.Response.Headers["Content-Security-Policy"] = "frame-ancestors 'none'; base-uri 'self'; object-src 'none'";
+    context.Response.Headers["X-Frame-Options"] = "DENY";
     if (context.Request.Path.StartsWithSegments("/r"))
     {
         context.Response.Headers.CacheControl = "no-store, no-cache, max-age=0";

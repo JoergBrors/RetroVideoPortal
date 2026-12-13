@@ -36,26 +36,42 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
         // permissions merely to start the portal. Configure CORS once in the Azure portal.
         if (_useEntra) return;
         var properties = (await service.GetPropertiesAsync(cancellationToken: ct)).Value;
-        var origin = configuration["Portal:PublicOrigin"] ?? "http://localhost:8080";
-        // The portal is commonly opened as either localhost or 127.0.0.1 on a
-        // developer workstation. Browsers treat these as different origins.
-        var allowedOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { origin.TrimEnd('/') };
+        var configuredOrigin = configuration["Portal:PublicOrigin"];
+        var origin = configuredOrigin ?? "http://localhost:8080";
+        // A CORS origin is scheme://host[:port] only. A trailing path (the admin field
+        // accepts any URL) would never match the browser's Origin header.
+        var allowedOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (Uri.TryCreate(origin, UriKind.Absolute, out var portalOrigin))
         {
+            allowedOrigins.Add(portalOrigin.GetLeftPart(UriPartial.Authority));
+            // The portal is commonly opened as either localhost or 127.0.0.1 on a
+            // developer workstation. Browsers treat these as different origins.
             var loopbackAlias = portalOrigin.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
                 ? "127.0.0.1"
                 : portalOrigin.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) ? "localhost" : null;
             if (loopbackAlias is not null)
                 allowedOrigins.Add(new UriBuilder(portalOrigin) { Host = loopbackAlias }.Uri.GetLeftPart(UriPartial.Authority));
+            if (portalOrigin.Scheme == Uri.UriSchemeHttp && !portalOrigin.IsLoopback)
+                logger.LogWarning("Storage.CorsOriginInsecure Origin {Origin}: Produktivbetrieb sollte eine HTTPS-Origin verwenden.", portalOrigin.GetLeftPart(UriPartial.Authority));
         }
-        properties.Cors = [new BlobCorsRule
+        else throw new InvalidOperationException("Portal:PublicOrigin ist keine gültige absolute URL.");
+        if (configuredOrigin is null)
+            logger.LogWarning("Storage.CorsOriginDefaulted Portal:PublicOrigin ist nicht gesetzt; Standard http://localhost:8080 wird für CORS verwendet.");
+        var rule = new BlobCorsRule
         {
             AllowedOrigins = string.Join(',', allowedOrigins),
             AllowedMethods = "GET,HEAD,PUT,OPTIONS",
             AllowedHeaders = "content-type,range,x-ms-version,x-ms-blob-content-type,x-ms-blob-type,x-ms-date,x-ms-client-request-id",
             ExposedHeaders = "etag,content-range,content-length,accept-ranges,x-ms-request-id,x-ms-blob-type",
             MaxAgeInSeconds = 1800
-        }];
+        };
+        // Keep unrelated CORS rules of a shared account; replace only a rule for the same origins.
+        var ownSet = allowedOrigins.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var kept = properties.Cors.Where(existing => !existing.AllowedOrigins
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(ownSet)).ToList();
+        kept.Add(rule);
+        properties.Cors = kept;
         await service.SetPropertiesAsync(properties, cancellationToken: ct);
     }
 
