@@ -1,0 +1,30 @@
+{
+  "name": "full",
+  "description": "Alle unterstützten Analysebereiche; Displayfilter frei",
+  "filter": "",
+  "areas": [
+    "connections",
+    "protocols",
+    "errors",
+    "dns",
+    "tls",
+    "http",
+    "azure",
+    "streaming",
+    "tcp-windows",
+    "service-analysis",
+    "connection-failures"
+  ],
+  "priority": {
+    "summary": 1,
+    "connections": 2,
+    "errors": 2,
+    "events": 3,
+    "time_series": 4,
+    "packets": 5
+  },
+  "limits": {
+    "events": 1500,
+    "packets": 2000
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "dns",
+  "description": "DNS-Anfragen, Antworttypen und Fehlercodes",
+  "filter": "dns",
+  "fields": ["frame.number", "frame.time_relative", "frame.len", "frame.cap_len", "frame.protocols", "ip.src", "ip.dst", "ipv6.src", "ipv6.dst", "udp.srcport", "udp.dstport", "tcp.srcport", "tcp.dstport", "tcp.stream", "udp.stream", "dns.qry.name", "dns.qry.type", "dns.flags.rcode", "dns.time", "dns.a", "dns.aaaa"],
+  "areas": ["connections", "protocols", "errors", "dns"],
+  "priority": {"summary": 1, "connections": 2, "errors": 2, "events": 3, "packets": 5},
+  "limits": {"events": 3000, "packets": 1000}
+}

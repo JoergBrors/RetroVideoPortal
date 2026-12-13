@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pcap-to-llm"
+version = "0.1.0"
+description = "Privacy-first, local PCAP/PCAPNG metadata analyzer for LLM-assisted troubleshooting"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+pcap-to-llm = "pcap_to_llm.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

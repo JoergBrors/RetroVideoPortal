@@ -1,0 +1,5 @@
+[CmdletBinding()]
+param([string]$Output=(Join-Path $PSScriptRoot 'results\docker-stats.csv'),[ValidateRange(1,720)][int]$Samples=12,[ValidateRange(1,3600)][int]$IntervalSeconds=5)
+$ErrorActionPreference='Stop';$all=[Collections.Generic.List[object]]::new()
+for($sample=0;$sample -lt $Samples;$sample++){$raw=& docker stats --no-stream --format '{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}|{{.MemPerc}}|{{.BlockIO}}|{{.NetIO}}' 2>$null;if($LASTEXITCODE -ne 0){throw 'Docker Engine ist nicht erreichbar; keine Container-Metriken erhoben.'};$captured=[DateTime]::UtcNow.ToString('o');foreach($line in $raw){$p=$line -split '\|',6;if($p.Count -eq 6){$all.Add([pscustomobject]@{CapturedUtc=$captured;Sample=$sample+1;Container=$p[0];CpuPercent=$p[1];MemoryUsage=$p[2];MemoryPercent=$p[3];BlockIO=$p[4];NetworkIO=$p[5]})}};if($sample+1 -lt $Samples){Start-Sleep -Seconds $IntervalSeconds}}
+New-Item -ItemType Directory -Force (Split-Path -Parent $Output)|Out-Null;$all|Export-Csv -NoTypeInformation -Encoding utf8 -Append $Output;Write-Host "Docker-Snapshots erfasst: $Samples; Container-Zeilen: $($all.Count)."

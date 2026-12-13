@@ -27,7 +27,8 @@
         <h2>Uploadstatus</h2>
         <p id="uploadStatus" class="message" role="status" aria-live="polite">Datei auswählen, dann Upload starten.</p>
         <progress id="uploadProgress" class="upload-progress" max="100" value="0" aria-label="Upload-Fortschritt">0%</progress>
-        <div class="metric-row"><span id="progressText">0%</span><span id="speedText">Geschwindigkeit: —</span><span id="etaText">Restzeit: —</span><span id="sizeText">Dateigröße: —</span></div>
+        <div class="metric-row"><span id="progressText">Übertragung: 0%</span><span id="speedText">Geschwindigkeit: —</span><span id="etaText">Restzeit: —</span><span id="sizeText">Dateigröße: —</span><span id="parallelText">Parallele Uploads: —</span></div>
+        <p id="portalConnectionStatus" class="muted" role="status" aria-live="polite">Portalstatus: verbunden · Prüfung: ausstehend</p>
         <div class="upload-buttons actions">
             <button type="button" id="startButton">Upload starten</button>
             <button type="button" id="pauseButton" disabled>Pausieren</button>
@@ -36,6 +37,6 @@
         </div>
     </section>
     <p id="uploadError" class="bad" role="alert"></p>
-    <p id="uploadDone" hidden class="ok">Upload geprüft und als unveränderliche Videoversion gespeichert. <a asp-page="/Videos/Index">Videobibliothek öffnen</a></p>
+    <p id="uploadDone" hidden class="ok">Die Version wurde gespeichert. <a asp-page="/Videos/Index">Videobibliothek öffnen</a></p>
 </form>
 @section Scripts { <script src="~/js/upload.js" asp-append-version="true"></script> }

@@ -38,13 +38,27 @@ public sealed class Mp4BrandValidatorTests
         Assert.Equal("mp42", Mp4BrandValidator.Validate(firstBox.Concat(Ftyp("mp42")).ToArray()));
     }
 
-    private static byte[] Ftyp(string brand)
+    [Fact]
+    public void AcceptsPrivateMajorBrandWhenCompatibleMp4BrandIsDeclared()
     {
-        var data = new byte[16];
-        BinaryPrimitives.WriteUInt32BigEndian(data, 16);
+        Assert.Equal("mp42", Mp4BrandValidator.Validate(Ftyp("FACE", "mp42", "isom")));
+    }
+
+    [Fact]
+    public void RejectsUnknownMajorBrandWithoutCompatibleMp4Brand()
+    {
+        var exception = Assert.Throws<InvalidDataException>(() => Mp4BrandValidator.Validate(Ftyp("FACE")));
+        Assert.Contains("FACE", exception.Message);
+    }
+
+    private static byte[] Ftyp(string brand, params string[] compatibleBrands)
+    {
+        var data = new byte[16 + compatibleBrands.Length * 4];
+        BinaryPrimitives.WriteUInt32BigEndian(data, (uint)data.Length);
         Encoding.ASCII.GetBytes("ftyp").CopyTo(data, 4);
         Encoding.ASCII.GetBytes(brand).CopyTo(data, 8);
         Encoding.ASCII.GetBytes("isom").CopyTo(data, 12);
+        for (var i = 0; i < compatibleBrands.Length; i++) Encoding.ASCII.GetBytes(compatibleBrands[i]).CopyTo(data, 16 + i * 4);
         return data;
     }
 }

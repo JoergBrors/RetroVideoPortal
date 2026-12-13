@@ -1,6 +1,7 @@
 using Azure;
 using Azure.Data.Tables;
 using RetroVideoPortal.Core;
+using RetroVideoPortal.Infrastructure.Services;
 
 namespace RetroVideoPortal.Infrastructure.Persistence;
 
@@ -8,11 +9,84 @@ public sealed class TablePortalStore(TableServiceClient service) : IPortalStore
 {
     private readonly TableClient _videos = service.GetTableClient("Videos");
     private readonly TableClient _shares = service.GetTableClient("Shares");
+    private readonly TableClient _playbacks = service.GetTableClient("PlaybackSessions");
+    private readonly TableClient _uploads = service.GetTableClient("UploadSessions");
 
     public async Task InitializeAsync(CancellationToken ct = default)
     {
         await _videos.CreateIfNotExistsAsync(ct);
         await _shares.CreateIfNotExistsAsync(ct);
+        await _playbacks.CreateIfNotExistsAsync(ct);
+        await _uploads.CreateIfNotExistsAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<UploadSessionRecord>> ListUploadSessionsAsync(string ownerId, CancellationToken ct = default)
+    {
+        var result = new List<UploadSessionRecord>();
+        await foreach (var e in _uploads.QueryAsync<UploadSessionEntity>(x => x.PartitionKey == ownerId, cancellationToken: ct)) result.Add(e.ToModel());
+        return result;
+    }
+
+    public async Task<bool> UploadSessionExistsAsync(string uploadId, CancellationToken ct = default)
+    {
+        await foreach (var _ in _uploads.QueryAsync<UploadSessionEntity>(
+            x => x.RowKey == uploadId, maxPerPage: 1, cancellationToken: ct))
+            return true;
+        return false;
+    }
+
+    public async Task<IReadOnlyList<UploadSessionRecord>> ListExpiredUploadSessionsAsync(DateTimeOffset now, CancellationToken ct = default)
+    {
+        var result = new List<UploadSessionRecord>();
+        await foreach (var e in _uploads.QueryAsync<UploadSessionEntity>(x => x.ExpiresUtc <= now, cancellationToken: ct)) result.Add(e.ToModel());
+        return result;
+    }
+
+    public async Task<IReadOnlyList<UploadSessionRecord>> ListStaleVerifyingUploadSessionsAsync(
+        DateTimeOffset staleBeforeUtc, int maxCount = 10, CancellationToken ct = default)
+    {
+        var filter = TableClient.CreateQueryFilter(
+            $"(Status eq {nameof(UploadStatus.Verifying)} or Status eq {nameof(UploadStatus.Finalizing)}) and (VerificationStartedUtc le {staleBeforeUtc} or VerificationStartedUtc eq null)");
+        var result = new List<UploadSessionRecord>();
+        var boundedCount = Math.Clamp(maxCount, 1, 100);
+        await foreach (var e in _uploads.QueryAsync<UploadSessionEntity>(filter, maxPerPage: boundedCount, cancellationToken: ct))
+        {
+            result.Add(e.ToModel());
+            if (result.Count >= boundedCount) break;
+        }
+        return result;
+    }
+
+    public async Task<UploadSessionRecord?> GetUploadSessionAsync(string ownerId, string uploadId, CancellationToken ct = default)
+    {
+        try { return (await _uploads.GetEntityAsync<UploadSessionEntity>(ownerId, uploadId, cancellationToken: ct)).Value.ToModel(); }
+        catch (RequestFailedException e) when (e.Status == 404) { return null; }
+    }
+
+    public async Task<UploadSessionRecord> AddUploadSessionAsync(UploadSessionRecord session, CancellationToken ct = default)
+    {
+        await _uploads.AddEntityAsync(UploadSessionEntity.From(session), ct);
+        return session;
+    }
+
+    public async Task<bool> UpdateUploadSessionAsync(UploadSessionRecord current, UploadSessionRecord next, CancellationToken ct = default)
+    {
+        try
+        {
+            await _uploads.UpdateEntityAsync(UploadSessionEntity.From(next), new ETag(current.ETag), TableUpdateMode.Replace, ct);
+            return true;
+        }
+        catch (RequestFailedException e) when (e.Status is 404 or 412) { return false; }
+    }
+
+    public async Task PurgeExpiredUploadSessionsAsync(DateTimeOffset expiredBeforeUtc, CancellationToken ct = default)
+    {
+        await foreach (var e in _uploads.QueryAsync<UploadSessionEntity>(x => x.ExpiresUtc <= expiredBeforeUtc, cancellationToken: ct))
+        {
+            if (Enum.TryParse<UploadStatus>(e.Status, out var status) &&
+                status is UploadStatus.Verifying or UploadStatus.Finalizing or UploadStatus.Validating) continue;
+            await _uploads.DeleteEntityAsync(e.PartitionKey, e.RowKey, e.ETag, ct);
+        }
     }
 
     public async Task<IReadOnlyList<VideoVersion>> ListVideosAsync(string ownerId, bool includeArchived = false, CancellationToken ct = default)
@@ -154,7 +228,137 @@ public sealed class TablePortalStore(TableServiceClient service) : IPortalStore
         return result.OrderBy(x => x.EventUtc).ToArray();
     }
 
+    public async Task<PlaybackSessionRecord> AddPlaybackSessionAsync(PlaybackSessionRecord session, CancellationToken ct = default)
+    {
+        await _playbacks.AddEntityAsync(PlaybackSessionEntity.From(session), ct);
+        return session;
+    }
+
+    public async Task<PlaybackSessionRecord?> GetPlaybackSessionAsync(string shareId, string playbackSessionId, CancellationToken ct = default)
+    {
+        try { return (await _playbacks.GetEntityAsync<PlaybackSessionEntity>(shareId, playbackSessionId, cancellationToken: ct)).Value.ToModel(); }
+        catch (RequestFailedException e) when (e.Status == 404) { return null; }
+    }
+
+    public async Task<bool> UpdatePlaybackSessionAsync(PlaybackSessionRecord current, PlaybackSessionRecord next, CancellationToken ct = default)
+    {
+        try
+        {
+            var entity = PlaybackSessionEntity.From(next);
+            await _playbacks.UpdateEntityAsync(entity, new ETag(current.ETag), TableUpdateMode.Replace, ct);
+            return true;
+        }
+        catch (RequestFailedException e) when (e.Status is 404 or 412) { return false; }
+    }
+
+    public async Task<IReadOnlyList<PlaybackSessionRecord>> ListPlaybackSessionsAsync(string shareId, CancellationToken ct = default)
+    {
+        var result = new List<PlaybackSessionRecord>();
+        await foreach (var e in _playbacks.QueryAsync<PlaybackSessionEntity>(x => x.PartitionKey == shareId, cancellationToken: ct))
+            result.Add(e.ToModel());
+        return result.OrderByDescending(x => x.CreatedUtc).ToArray();
+    }
+
+    public async Task PurgeExpiredPlaybackSessionsAsync(DateTimeOffset expiredBeforeUtc, CancellationToken ct = default)
+    {
+        await foreach (var e in _playbacks.QueryAsync<PlaybackSessionEntity>(x => x.ExpiresUtc <= expiredBeforeUtc, cancellationToken: ct))
+            await _playbacks.DeleteEntityAsync(e.PartitionKey, e.RowKey, e.ETag, ct);
+    }
+
     private static string Escape(string value) => value.Replace("'", "''", StringComparison.Ordinal);
+}
+
+public sealed class UploadSessionEntity : ITableEntity
+{
+    public string PartitionKey { get; set; } = "";
+    public string RowKey { get; set; } = "";
+    public DateTimeOffset? Timestamp { get; set; }
+    public ETag ETag { get; set; }
+    public string TempBlobName { get; set; } = "";
+    public string FileName { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Description { get; set; } = "";
+    public long SizeBytes { get; set; }
+    public DateTimeOffset CreatedUtc { get; set; }
+    public DateTimeOffset ExpiresUtc { get; set; }
+    public string Status { get; set; } = nameof(UploadStatus.Created);
+    public long ClientReportedBytes { get; set; }
+    public DateTimeOffset? ProgressReportedUtc { get; set; }
+    public DateTimeOffset? VerificationStartedUtc { get; set; }
+    public DateTimeOffset? SasExpiresUtc { get; set; }
+    public DateTimeOffset? TransferCompletedUtc { get; set; }
+    public DateTimeOffset? VerificationCompletedUtc { get; set; }
+    public string SourceETag { get; set; } = "";
+    public string FinalizedETag { get; set; } = "";
+    public long? ActualFileSize { get; set; }
+    public string VideoVersionId { get; set; } = "";
+    public string FailureReasonCode { get; set; } = "";
+    public string CopyOperationId { get; set; } = "";
+    public string FinalizedBlobName { get; set; } = "";
+    public UploadSessionRecord ToModel() => new(RowKey, PartitionKey, TempBlobName, FileName, Title, Description,
+        SizeBytes, CreatedUtc, ExpiresUtc, Enum.Parse<UploadStatus>(Status), ETag.ToString(), ClientReportedBytes,
+        ProgressReportedUtc, VerificationStartedUtc, SasExpiresUtc, TransferCompletedUtc, VerificationCompletedUtc,
+        SourceETag, FinalizedETag, ActualFileSize, VideoVersionId, FailureReasonCode, CopyOperationId, FinalizedBlobName);
+    public static UploadSessionEntity From(UploadSessionRecord u) => new()
+    {
+        PartitionKey = u.OwnerId, RowKey = u.Id, TempBlobName = u.TempBlobName, FileName = u.FileName,
+        Title = u.Title, Description = u.Description, SizeBytes = u.SizeBytes, CreatedUtc = u.CreatedUtc,
+        ExpiresUtc = u.ExpiresUtc, Status = u.Status.ToString(), ClientReportedBytes = u.ClientReportedBytes,
+        ProgressReportedUtc = u.ProgressReportedUtc, VerificationStartedUtc = u.VerificationStartedUtc,
+        SasExpiresUtc = u.SasExpiresUtc, TransferCompletedUtc = u.TransferCompletedUtc,
+        VerificationCompletedUtc = u.VerificationCompletedUtc, SourceETag = u.SourceETag,
+        FinalizedETag = u.FinalizedETag, ActualFileSize = u.ActualFileSize,
+        VideoVersionId = u.VideoVersionId, FailureReasonCode = u.FailureReasonCode,
+        CopyOperationId = u.CopyOperationId, FinalizedBlobName = u.FinalizedBlobName
+    };
+}
+
+public sealed class PlaybackSessionEntity : ITableEntity
+{
+    public string PartitionKey { get; set; } = "";
+    public string RowKey { get; set; } = "";
+    public DateTimeOffset? Timestamp { get; set; }
+    public ETag ETag { get; set; }
+    public string VideoVersionId { get; set; } = "";
+    public string Status { get; set; } = nameof(PlaybackStatus.Created);
+    public string TransferStatus { get; set; } = global::RetroVideoPortal.Core.TransferStatus.NotStarted.ToString();
+    public DateTimeOffset CreatedUtc { get; set; }
+    public DateTimeOffset ExpiresUtc { get; set; }
+    public DateTimeOffset? LastHeartbeatUtc { get; set; }
+    public DateTimeOffset? PlaybackStartedUtc { get; set; }
+    public DateTimeOffset? EndedUtc { get; set; }
+    public double CurrentPositionSeconds { get; set; }
+    public double DurationSeconds { get; set; }
+    public double UniquePlayedSeconds { get; set; }
+    public double PlaybackProgressPercent { get; set; }
+    public string PlayedRangesJson { get; set; } = "[]";
+    public string BufferedRangesJson { get; set; } = "[]";
+    public double PlaybackRate { get; set; } = 1;
+    public long LastSequenceNumber { get; set; }
+    public string MeasurementSource { get; set; } = global::RetroVideoPortal.Core.MeasurementSource.Unknown.ToString();
+    public long? ReportedBytes { get; set; }
+
+    public PlaybackSessionRecord ToModel() => new(RowKey, PartitionKey, VideoVersionId,
+        Enum.Parse<PlaybackStatus>(Status), Enum.Parse<TransferStatus>(TransferStatus), CreatedUtc, ExpiresUtc,
+        LastHeartbeatUtc, PlaybackStartedUtc, EndedUtc, CurrentPositionSeconds, DurationSeconds,
+        UniquePlayedSeconds, PlaybackProgressPercent,
+        System.Text.Json.JsonSerializer.Deserialize<MediaTimeRange[]>(PlayedRangesJson) ?? [],
+        System.Text.Json.JsonSerializer.Deserialize<MediaTimeRange[]>(BufferedRangesJson) ?? [],
+        PlaybackRate, LastSequenceNumber, Enum.Parse<MeasurementSource>(MeasurementSource), ReportedBytes, ETag.ToString());
+
+    public static PlaybackSessionEntity From(PlaybackSessionRecord session) => new()
+    {
+        PartitionKey = session.ShareId, RowKey = session.Id, VideoVersionId = session.VideoVersionId,
+        Status = session.Status.ToString(), TransferStatus = session.TransferStatus.ToString(),
+        CreatedUtc = session.CreatedUtc, ExpiresUtc = session.ExpiresUtc, LastHeartbeatUtc = session.LastHeartbeatUtc,
+        PlaybackStartedUtc = session.PlaybackStartedUtc, EndedUtc = session.EndedUtc,
+        CurrentPositionSeconds = session.CurrentPositionSeconds, DurationSeconds = session.DurationSeconds,
+        UniquePlayedSeconds = session.UniquePlayedSeconds, PlaybackProgressPercent = session.PlaybackProgressPercent,
+        PlayedRangesJson = System.Text.Json.JsonSerializer.Serialize(session.PlayedRanges.Take(PlaybackTelemetry.MaximumRanges)),
+        BufferedRangesJson = System.Text.Json.JsonSerializer.Serialize(session.BufferedRanges.Take(PlaybackTelemetry.MaximumRanges)),
+        PlaybackRate = session.PlaybackRate, LastSequenceNumber = session.LastSequenceNumber,
+        MeasurementSource = session.MeasurementSource.ToString(), ReportedBytes = session.ReportedBytes
+    };
 }
 
 public sealed class VideoEntity : ITableEntity
@@ -164,10 +368,11 @@ public sealed class VideoEntity : ITableEntity
     public string OwnerId { get; set; } = ""; public string Title { get; set; } = "";
     public string Description { get; set; } = ""; public string BlobName { get; set; } = "";
     public string FileName { get; set; } = ""; public long SizeBytes { get; set; }
-    public string Sha256 { get; set; } = ""; public int Version { get; set; }
+    public string Sha256 { get; set; } = ""; public string ETagValue { get; set; } = "";
+    public string ContentType { get; set; } = "video/mp4"; public int Version { get; set; }
     public DateTimeOffset CreatedUtc { get; set; } public bool Archived { get; set; }
-    public VideoVersion ToModel() => new(RowKey, OwnerId, Title, Description, BlobName, FileName, SizeBytes, Sha256, Version, CreatedUtc, Archived);
-    public static VideoEntity From(VideoVersion v) => new() { PartitionKey = v.OwnerId, RowKey = v.Id, OwnerId = v.OwnerId, Title = v.Title, Description = v.Description, BlobName = v.BlobName, FileName = v.FileName, SizeBytes = v.SizeBytes, Sha256 = v.Sha256, Version = v.Version, CreatedUtc = v.CreatedUtc, Archived = v.Archived };
+    public VideoVersion ToModel() => new(RowKey, OwnerId, Title, Description, BlobName, FileName, SizeBytes, Sha256, Version, CreatedUtc, Archived, ETagValue, ContentType);
+    public static VideoEntity From(VideoVersion v) => new() { PartitionKey = v.OwnerId, RowKey = v.Id, OwnerId = v.OwnerId, Title = v.Title, Description = v.Description, BlobName = v.BlobName, FileName = v.FileName, SizeBytes = v.SizeBytes, Sha256 = v.Sha256, ETagValue = v.ETag, ContentType = v.ContentType, Version = v.Version, CreatedUtc = v.CreatedUtc, Archived = v.Archived };
 }
 
 public sealed class ShareEntity : ITableEntity

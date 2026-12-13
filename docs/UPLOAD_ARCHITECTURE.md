@@ -1,0 +1,17 @@
+# Upload-Architektur
+
+Der Browser überträgt Blockdaten direkt an den privaten temporären Blobcontainer. Das Portal verarbeitet Steuerungsdaten und Status, prüft Eigenschaften und höchstens 64 KiB des Headers und veranlasst die storage-interne Übernahme in den privaten finalen Container. Der Portalserver proxyt keine vollständigen Videodaten.
+
+Jede Upload-ID wird serverseitig zufällig erzeugt; der Staging-Pfad lautet {upload-id}/source.mp4. Benutzername und Dateipfad werden nicht aus Clientpfaden übernommen. Upload-SAS ist genau ein Blob (sr=b) mit Create|Write, ohne Read/Delete/List. Standardlaufzeit 30 Minuten, erneuerbar bis maximal 120 Minuten ab Sitzungsstart. Erneuerung erfordert Eigentümer, aktiven Uploadstatus und authentifizierte Sitzung. Bereits ausgestellte SAS sind bis zum Ablauf weiter verwendbar.
+
+Die Finalisierung prüft Existenz, erwartete und tatsächliche Größe, Blockblobtyp, video/mp4, Quell-ETag und MP4-Brand anhand des begrenzten Headerbereichs. Sie setzt VERIFYING, prüft die Quelle, setzt FINALIZING vor der Kopie und verwendet Quell-ETag-Bedingungen. Der endgültige Pfad ist deterministisch und eindeutig pro Upload-ID. Zieloperationen verwenden IfNoneMatch; bestehende finale Blobnamen werden nicht überschrieben. Nach Kopie wird der Zielblob geprüft und persistent ein Videodatensatz sowie COMPLETED gespeichert.
+
+Für Dateien bis 512 MiB verwendet der Code StartCopyFromUriAsync mit Source IfMatch und Destination IfNoneMatch und wartet auf die Operation. Größere Dateien verwenden parallele StageBlockFromUriAsync-Operationen mit Source IfMatch je Bereich, gefolgt von einem konditionalen CommitBlockList. Die Quelle wird nach Abschluss nicht sofort gelöscht, weil alte Upload-SAS sie noch neu anlegen könnten. Ein interner, kurzlebiger blobgebundener Read-SAS dient ausschließlich als Kopierquelle und wird weder an den Browser gegeben noch geloggt.
+
+Jede Upload-Session speichert SAS-Ablauf, Transferabschluss, Prüfzeitpunkte, Quell- und Ziel-ETag, tatsächliche Größe, VideoVersions-ID, kontrollierten Fehlercode, Copy-Operation-ID (wenn StartCopy sie liefert) und finalen Pfad. Bestehende Table-Zeilen ohne diese Felder bleiben durch optionale/default Werte lesbar.
+
+Statuswerte umfassen CREATED, AUTHORIZED, UPLOADING, TRANSFER_COMPLETED, VERIFYING, FINALIZING, COMPLETED, FAILED, CANCELLED und EXPIRED; alte Werte Uploaded, Validating und Finalized bleiben für Altzeilen lesbar. Clientfortschritt ist nur ClientReported und kein Nachweis für Storage-Commit oder Dateigröße.
+
+Cleanup läuft standardmäßig stündlich, überspringt VERIFYING/FINALIZING und löscht temporäre Blobs erst nach Session- und letzter SAS-Ablaufzeit plus 24 Stunden Retention. Die Löschung wird wiederholt, damit ein alter gültiger SAS später neu angelegte temporäre Blobs nicht dauerhaft hinterlässt. Finale Videoversionen werden nie von diesem Dienst gelöscht.
+
+Die bestehende Compose-Konfiguration verwendet weiterhin video-temp und videos-private, damit existierende Volumes/Datensätze nicht still auf andere Container zeigen. Neue Containerbezeichnungen können über Storage:Containers:Uploads und Storage:Containers:Finalized gesetzt werden; eine Umstellung vorhandener Daten ist nicht automatisch. Weitere Sicherheitsdetails siehe [SAS-Sicherheit](SAS_SECURITY.md), [Storage-Architektur](STORAGE_ARCHITECTURE.md), [ADR-018](ADR/ADR-018-sas-und-immutable-video-versions.md) und [Umsetzungsbericht](SAS_SECURITY_IMPLEMENTATION_REPORT.md).

@@ -1,6 +1,6 @@
 # ADR-007 — Direkter blockweiser Blob-Upload mittels SAS
 
-**Status:** Proposed · Freigabe ausstehend
+**Status:** Implementiert für lokalen Entwurf; Azure Cloud noch offen
 **Datum:** 2026-12-11
 
 ## Kontext
@@ -9,7 +9,9 @@ MP4-Dateien bis zum vorgeschlagenen 2-GiB-Limit sollen Desktop und Mobilgeräte 
 
 ## Entscheidungsvorschlag
 
-Portal authentifiziert und autorisiert jeden Start, prüft Kontingent/Limit, erzeugt zufällige Upload-ID/temporären Blob-Key und stellt eine minimal berechtigte, maximal 60 Minuten gültige SAS aus. Browser lädt Block-Blobs direkt an Storage (Vorschlag: 8 MiB, Parallelität 4), wiederholt fehlgeschlagene Blöcke und meldet Abschluss. Portal prüft Sitzung, Bytezahl, Container/Codec und Integrität, übernimmt gültige Datei unter neuem unveränderlichem Schlüssel. Temporäre Bereiche werden regelmäßig bereinigt. Werte konfigurierbar.
+**Ergänzung 2026-12-13:** Startantwort konfiguriert Blockgröße, Parallelität, Retry, Backoff, Blocktimeout und Fortschrittsintervall. Browserbytes werden gedrosselt als `ClientReported` gespeichert. `TRANSFER_COMPLETED` löst serverseitiges Prüfen aus, es gilt nicht als Verifikation. Finalisierung verwendet Upload-ID als stabile Version-ID; Wiederholung liefert dieselbe verifizierte Version. Siehe [ADR-012](../../docs/ADR/ADR-012-upload-verifikation.md) und [Benchmarkanleitung](../../tools/benchmarks/README.md).
+
+Portal authentifiziert und autorisiert jeden Start, prüft Kontingent/Limit, erzeugt zufällige Upload-ID/temporären Blob-Key und stellt eine minimal berechtigte, standardmäßig 60 Minuten gültige SAS aus. Browser lädt Block-Blobs direkt an Storage (8 MiB, Parallelität 4), wiederholt fehlgeschlagene Blöcke mit Backoff und erneuert ein abgelaufenes SAS über einen autorisierten Sitzungsstart. Portal prüft Sitzung, Größe, Block-Blob, Content-Type und begrenzten Containerheader, übernimmt gültige Datei per serverseitigem Block-zu-Block-Transfer mit Source-ETag-Bedingung unter neuem unveränderlichem Schlüssel. Upload-Sitzungen liegen in Table Storage; temporäre Daten und alte Sitzungsdatensätze werden regelmäßig bereinigt.
 
 ## Betrachtete Alternativen
 
@@ -35,7 +37,7 @@ Private Container, TLS, minimale Objekt-/Operation-SAS, kurze Laufzeit, kein Lis
 
 ## Technische Einschränkungen
 
-Blockgröße/Parallelität sind Vorschläge und auf realen Telefonen zu messen. Browserabbruch kann lokale Dateiauswahl verlieren. SAS-Ablauf bei langem Upload benötigt geregelte Erneuerung. Azurite muss CORS/Blockpfad abdecken. Exakte SAS-Rechte und Azure SDK/API sind bei Implementierungsfreigabe gegen aktuelle Storage-Versionen zu prüfen.
+Blockgröße/Parallelität sind noch auf realen Telefonen zu messen. Browserabbruch kann lokale Dateiauswahl verlieren. SHA-256 wird nicht gespeichert, weil die aktuelle Integritätsprüfung keine vollständige Datei über den Backendprozess zieht. Lokal ist Azurite 3.38.0 festgelegt, damit Put Block From URL für große serverseitige Kopien verfügbar ist. Der Fehlerpfad aus Azurite 3.35.0 wurde diagnostiziert; eine erfolgreiche Wiederaufnahme der konkreten 1-GiB-Datei steht noch aus. Azure Cloud/CORS-Tests stehen aus. Azure Service-SAS verwendet noch Storage-Key-Zugriff.
 
 ## Auswirkungen auf andere Komponenten
 

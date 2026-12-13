@@ -1,0 +1,12 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {"label":"Setup Environment","type":"shell","command":"./Setup.ps1","problemMatcher":[]},
+    {"label":"Run Interactive Analyzer","type":"shell","command":"./Run.ps1","problemMatcher":[]},
+    {"label":"Run General Analysis","type":"shell","command":"./Run.ps1 -Input ./input/capture.pcapng -Profile general","problemMatcher":[]},
+    {"label":"Run Azure Blob Analysis","type":"shell","command":"./Run.ps1 -Input ./input/capture.pcapng -Profile azure-blob","problemMatcher":[]},
+    {"label":"Run Streaming Analysis","type":"shell","command":"./Run.ps1 -Input ./input/capture.pcapng -Profile streaming","problemMatcher":[]},
+    {"label":"Run Tests","type":"shell","command":"./Test.ps1","problemMatcher":[]},
+    {"label":"Clean Environment","type":"shell","command":"./Clean.ps1 -RemoveEnvironment","problemMatcher":[]}
+  ]
+}

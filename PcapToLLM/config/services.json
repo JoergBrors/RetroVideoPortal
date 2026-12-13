@@ -1,0 +1,19 @@
+{
+  "ports": {
+    "portal": [8080, 5000, 5001, 7000, 7001],
+    "azurite_blob": [10000, 11000],
+    "azurite_queue": [10001, 11001],
+    "azurite_table": [10002, 11002]
+  },
+  "host_suffixes": {
+    ".blob.core.windows.net": "AZURE_BLOB_STORAGE",
+    ".table.core.windows.net": "AZURE_TABLE_STORAGE",
+    ".queue.core.windows.net": "UNKNOWN_SERVICE",
+    ".azurewebsites.net": "AZURE_APP_SERVICE"
+  },
+  "reliability": {
+    "host_suffix": "high service-family confidence; not proof of a successful storage operation",
+    "configured_port": "heuristic and can collide with unrelated local services",
+    "direction": "inferred from ports or client-side host metadata"
+  }
+}

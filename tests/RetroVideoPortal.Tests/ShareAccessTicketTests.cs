@@ -53,6 +53,21 @@ public sealed class ShareAccessTicketTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => workflow.RequestCodeAsync(rawToken, CancellationToken.None));
     }
 
+    [Fact]
+    public async Task ShareCannotBeCreatedBeforeUploadSessionIsCompleted()
+    {
+        using var sandbox = new TestDirectory();
+        var (workflow, _, store) = CreateWorkflowWithStore(sandbox.Path);
+        var now = DateTimeOffset.UtcNow;
+        store.UploadSession = new UploadSessionRecord("video-1", "owner", "video-1/source.mp4", "clip.mp4",
+            "Clip", "", 100, now.AddMinutes(-1), now.AddHours(1), UploadStatus.Finalizing);
+        var video = new VideoVersion("video-1", "owner", "Clip", "", "video-1/version-001.mp4",
+            "clip.mp4", 100, "", 1, now, false, "etag", "video/mp4");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => workflow.CreateShareAsync("owner", video,
+            "recipient@example.test", "", ShareMode.DeliveryOnly, now.AddMinutes(30), false, CancellationToken.None));
+    }
+
     private static ShareWorkflow CreateWorkflow(string directory)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -96,10 +111,12 @@ public sealed class ShareAccessTicketTests
     {
         public ShareRecord? Share { get; set; }
         public ChallengeRecord? Challenge { get; set; }
+        public UploadSessionRecord? UploadSession { get; set; }
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => targetMethod?.Name switch
         {
             nameof(IPortalStore.FindShareByTokenDigestAsync) => Task.FromResult(Share),
+            nameof(IPortalStore.GetUploadSessionAsync) => Task.FromResult(UploadSession),
             nameof(IPortalStore.GetChallengeAsync) => Task.FromResult(Challenge),
             nameof(IPortalStore.UpdateChallengeIfCurrentAsync) => UpdateChallenge((ChallengeRecord)args![0]!, (ChallengeRecord)args[1]!),
             nameof(IPortalStore.TryConsumeOneTimeLinkAsync) => ConsumeLink((DateTimeOffset)args![1]!),

@@ -11,11 +11,54 @@ services:
       Database__Path: /data/portal.db
       Storage__ConnectionString: UseDevelopmentStorage=true;DevelopmentStorageProxyUri=http://azurite
       Storage__PublicBlobEndpoint: http://localhost:${AZURITE_BLOB_PORT:-10000}
+      Storage__Containers__Uploads: ${STORAGE_UPLOADS_CONTAINER:-video-temp}
+      Storage__Containers__Finalized: ${STORAGE_FINALIZED_CONTAINER:-videos-private}
+      Storage__Sas__UploadLifetimeMinutes: ${STORAGE_UPLOAD_SAS_LIFETIME_MINUTES:-30}
+      Storage__Sas__UploadMaximumLifetimeMinutes: ${STORAGE_UPLOAD_SAS_MAXIMUM_LIFETIME_MINUTES:-120}
+      Storage__Sas__CopySourceLifetimeMinutes: ${STORAGE_COPY_SOURCE_SAS_LIFETIME_MINUTES:-120}
+      Storage__Sas__PlaybackLifetimeMinutes: ${STORAGE_PLAYBACK_SAS_LIFETIME_MINUTES:-15}
+      Storage__Sas__DownloadLifetimeMinutes: ${STORAGE_DOWNLOAD_SAS_LIFETIME_MINUTES:-15}
+      Storage__Sas__RequireHttps: ${STORAGE_SAS_REQUIRE_HTTPS:-false}
+      Storage__Cleanup__Enabled: ${STORAGE_CLEANUP_ENABLED:-true}
+      Storage__Cleanup__IntervalMinutes: ${STORAGE_CLEANUP_INTERVAL_MINUTES:-60}
+      Storage__Cleanup__ExpiredUploadRetentionHours: ${STORAGE_UPLOAD_RETENTION_HOURS:-24}
+      Uploads__MaxActiveSessionsPerUser: ${UPLOADS_MAX_ACTIVE_SESSIONS_PER_USER:-5}
       Portal__BaseUrl: http://localhost:${PORTAL_HTTP_PORT:-8080}
       Portal__PublicOrigin: http://localhost:${PORTAL_HTTP_PORT:-8080}
       Mail__Host: mailpit
       Mail__Port: 1025
       Mail__From: retroVideoPortal@localhost.test
+      RateLimiting__Enabled: ${RATE_LIMITING_ENABLED:-true}
+      RateLimiting__GlobalPermitLimit: ${RATE_LIMIT_GLOBAL_PERMIT_LIMIT:-1200}
+      RateLimiting__GlobalWindowSeconds: ${RATE_LIMIT_GLOBAL_WINDOW_SECONDS:-60}
+      RateLimiting__Login__PermitLimit: ${RATE_LIMIT_LOGIN_PERMIT_LIMIT:-5}
+      RateLimiting__Login__WindowSeconds: ${RATE_LIMIT_LOGIN_WINDOW_SECONDS:-60}
+      RateLimiting__OtpVerification__PermitLimit: ${RATE_LIMIT_OTP_PERMIT_LIMIT:-5}
+      RateLimiting__OtpVerification__WindowSeconds: ${RATE_LIMIT_OTP_WINDOW_SECONDS:-60}
+      RateLimiting__EmailSending__PermitLimit: ${RATE_LIMIT_EMAIL_PERMIT_LIMIT:-5}
+      RateLimiting__EmailSending__WindowSeconds: ${RATE_LIMIT_EMAIL_WINDOW_SECONDS:-60}
+      RateLimiting__SasCreation__PermitLimit: ${RATE_LIMIT_SAS_PERMIT_LIMIT:-20}
+      RateLimiting__SasCreation__WindowSeconds: ${RATE_LIMIT_SAS_WINDOW_SECONDS:-60}
+      RateLimiting__UploadInitialization__PermitLimit: ${RATE_LIMIT_UPLOAD_INIT_PERMIT_LIMIT:-10}
+      RateLimiting__UploadInitialization__WindowSeconds: ${RATE_LIMIT_UPLOAD_INIT_WINDOW_SECONDS:-60}
+      RateLimiting__UploadProgress__PermitLimit: ${RATE_LIMIT_UPLOAD_PROGRESS_PERMIT_LIMIT:-60}
+      RateLimiting__UploadProgress__WindowSeconds: ${RATE_LIMIT_UPLOAD_PROGRESS_WINDOW_SECONDS:-60}
+      RateLimiting__UploadStatus__PermitLimit: ${RATE_LIMIT_UPLOAD_STATUS_PERMIT_LIMIT:-60}
+      RateLimiting__UploadStatus__WindowSeconds: ${RATE_LIMIT_UPLOAD_STATUS_WINDOW_SECONDS:-60}
+      RateLimiting__UploadFinalize__PermitLimit: ${RATE_LIMIT_UPLOAD_FINALIZE_PERMIT_LIMIT:-10}
+      RateLimiting__UploadFinalize__WindowSeconds: ${RATE_LIMIT_UPLOAD_FINALIZE_WINDOW_SECONDS:-60}
+      RateLimiting__PlaybackTelemetry__PermitLimit: ${RATE_LIMIT_PLAYBACK_PERMIT_LIMIT:-30}
+      RateLimiting__PlaybackTelemetry__WindowSeconds: ${RATE_LIMIT_PLAYBACK_WINDOW_SECONDS:-60}
+      RateLimiting__GeneralApi__PermitLimit: ${RATE_LIMIT_GENERAL_API_PERMIT_LIMIT:-120}
+      RateLimiting__GeneralApi__WindowSeconds: ${RATE_LIMIT_GENERAL_API_WINDOW_SECONDS:-60}
+      Upload__ProgressReportIntervalMs: ${UPLOAD_PROGRESS_REPORT_INTERVAL_MS:-3000}
+      Upload__StatusPollIntervalMs: ${UPLOAD_STATUS_POLL_INTERVAL_MS:-5000}
+      Upload__VerificationPollIntervalMs: ${UPLOAD_VERIFICATION_POLL_INTERVAL_MS:-2000}
+      Upload__MaxPollIntervalMs: ${UPLOAD_MAX_POLL_INTERVAL_MS:-15000}
+      Upload__MaxRetryAttempts: ${UPLOAD_MAX_RETRY_ATTEMPTS:-5}
+      Upload__RetryBaseDelayMs: ${UPLOAD_RETRY_BASE_DELAY_MS:-1000}
+      Upload__RetryMaxDelayMs: ${UPLOAD_RETRY_MAX_DELAY_MS:-30000}
+      Upload__VerificationRecoverySeconds: ${UPLOAD_VERIFICATION_RECOVERY_SECONDS:-900}
     ports:
       - "127.0.0.1:${PORTAL_HTTP_PORT:-8080}:8080"
     volumes:
@@ -33,7 +76,7 @@ services:
       start_period: 30s
 
   azurite:
-    image: mcr.microsoft.com/azure-storage/azurite:3.35.0
+    image: mcr.microsoft.com/azure-storage/azurite:3.38.0
     command: >-
       azurite --blobHost 0.0.0.0 --queueHost 0.0.0.0 --tableHost 0.0.0.0
       --location /data --debug /data/azurite-debug.log

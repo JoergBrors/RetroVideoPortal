@@ -1,0 +1,9 @@
+{
+  "name": "tls",
+  "description": "TLS-Versionen, Handshake-Nachrichten und Alerts ohne Entschlüsselung",
+  "filter": "tls",
+  "fields": ["frame.number", "frame.time_relative", "frame.len", "frame.cap_len", "frame.protocols", "ip.src", "ip.dst", "ipv6.src", "ipv6.dst", "tcp.srcport", "tcp.dstport", "tcp.stream", "tcp.flags", "tcp.len", "tcp.analysis.retransmission", "tcp.analysis.ack_rtt", "tls.handshake.version", "tls.handshake.type", "tls.alert_message.desc", "tls.handshake.extensions_server_name", "tls.handshake.extensions_alpn_str"],
+  "areas": ["connections", "protocols", "errors", "dns", "tls"],
+  "priority": {"summary": 1, "connections": 2, "errors": 2, "events": 3, "packets": 5},
+  "limits": {"events": 2000, "packets": 1000}
+}

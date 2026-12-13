@@ -1,0 +1,23 @@
+{
+  "name": "connection-failures",
+  "description": "TCP-Aufbau, SYN-Wiederholungen, Resets und IP-Versionen",
+  "filter": "",
+  "areas": [
+    "connections",
+    "errors",
+    "connection-failures",
+    "service-analysis"
+  ],
+  "priority": {
+    "summary": 1,
+    "connections": 2,
+    "errors": 2,
+    "time_series": 3,
+    "events": 3,
+    "packets": 5
+  },
+  "limits": {
+    "events": 5000,
+    "packets": 2000
+  }
+}

@@ -10,6 +10,7 @@
 else
 {
     <h1>Video: @Model.VideoTitle</h1>
+    @if (!string.IsNullOrWhiteSpace(Model.VideoDescription)) { <p>@Model.VideoDescription</p> }
     <p>Freigegeben für: <strong>@Model.Share.RecipientEmail</strong> · gültig bis @Model.Share.ExpiresUtc.ToString("u")</p>
     @if (!string.IsNullOrEmpty(Model.Notice))
     {
@@ -27,13 +28,26 @@ else
     }
     else
     {
-        <section class="box"><h2>Browser-Player</h2><video class="video-player" controls playsinline preload="metadata" src="/watch/@Model.Share.Id" aria-label="Video @Model.VideoTitle"></video><p class="muted">Video wird privat über das Portal mit HTTP-Range-Unterstützung bereitgestellt. Kein öffentlicher Blob.</p>
+        <section class="box"><h2>Browser-Player</h2>
+            @if (Model.ExternalPlayerUrl is not null && Model.PlaybackSessionId is not null)
+            {
+                <video id="sharedVideo" class="video-player" controls playsinline preload="metadata" crossorigin="anonymous"
+                    data-source="@Model.ExternalPlayerUrl" data-sas-expires="@Model.PlaybackSasExpiresUtc.ToUnixTimeMilliseconds()"
+                    data-renew-url="/api/playback/@Model.Share.Id/@Model.PlaybackSessionId/renew"
+                    data-heartbeat-url="/api/playback/@Model.Share.Id/@Model.PlaybackSessionId/heartbeat"
+                    data-heartbeat-seconds="@Model.HeartbeatIntervalSeconds" data-renew-lead-seconds="@Model.RenewalLeadSeconds"
+                    aria-label="Video @Model.VideoTitle"></video>
+                <p id="playbackStatus" class="notice" role="status" aria-live="polite">Video wird direkt aus dem privaten Blob Storage geladen. Übertragung: unbekannt; Player-Telemetrie wird als clientseitige Meldung gekennzeichnet.</p>
+                <form id="playbackAntiforgery" hidden>@Html.AntiForgeryToken()</form>
+            }
+            else { <p class="bad">Für diese Freigabe konnte keine Wiedergabesitzung gestartet werden.</p> }
             @if (Model.ExternalPlayerUrl is not null)
             {
                 <h3>Für einen externen Player</h3>
-                <p>Der Streaming-Link ist fünf Minuten gültig. Jeder Player-Aufruf wird weiter gegen Ablauf und Widerruf geprüft.</p>
+                <p>Der direkte, leseberechtigte Streaming-Link läuft um @Model.PlaybackSasExpiresUtc.ToString("u") ab. Ein bereits ausgestellter Link kann technisch bis zu diesem Zeitpunkt weiterverwendet werden.</p>
                 <label>Streaming-Link<input type="url" readonly value="@Model.ExternalPlayerUrl" onclick="this.select()" /></label>
                 <p><a href="@Model.ExternalPlayerUrl" target="_blank" rel="noreferrer">Streaming-Link öffnen</a></p>
+                <p><a href="/watch/@Model.Share.Id/download">Video mit kurz gültigem Download-Link herunterladen</a></p>
             }
         </section>
         @if (Model.Share.Mode == RetroVideoPortal.Core.ShareMode.AcknowledgmentRequired)
@@ -52,3 +66,4 @@ else
         }
     }
 }
+<script src="/js/playback.js" defer></script>

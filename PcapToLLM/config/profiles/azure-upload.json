@@ -1,0 +1,26 @@
+{
+  "name": "azure-upload",
+  "description": "Sichtbare Azure-Uploadoperationen und TCP-Performance",
+  "filter": "",
+  "areas": [
+    "connections",
+    "errors",
+    "http",
+    "azure",
+    "streaming",
+    "tcp-windows",
+    "service-analysis"
+  ],
+  "priority": {
+    "summary": 1,
+    "connections": 2,
+    "errors": 2,
+    "time_series": 3,
+    "events": 3,
+    "packets": 5
+  },
+  "limits": {
+    "events": 5000,
+    "packets": 2000
+  }
+}

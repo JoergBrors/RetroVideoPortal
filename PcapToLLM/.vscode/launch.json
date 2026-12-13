@@ -1,0 +1,12 @@
+{
+  "version": "0.2.0",
+  "configurations": [{
+    "name": "PCAP metadata analyzer",
+    "type": "debugpy",
+    "request": "launch",
+    "module": "pcap_to_llm",
+    "args": ["--input", "${workspaceFolder}/input/capture.pcapng", "--profile", "general"],
+    "console": "integratedTerminal",
+    "env": {"PYTHONPATH": "${workspaceFolder}/src"}
+  }]
+}

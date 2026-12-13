@@ -1,0 +1,9 @@
+{
+  "name": "errors",
+  "description": "TCP-Fehler, DNS-Fehler, TLS-Alerts und sichtbare HTTP-Fehler",
+  "filter": "tcp or udp or dns or tls or http",
+  "fields": ["frame.number", "frame.time_relative", "frame.len", "frame.cap_len", "frame.protocols", "ip.src", "ip.dst", "ipv6.src", "ipv6.dst", "tcp.srcport", "tcp.dstport", "udp.srcport", "udp.dstport", "tcp.stream", "udp.stream", "tcp.flags", "tcp.len", "tcp.analysis.retransmission", "tcp.analysis.fast_retransmission", "tcp.analysis.duplicate_ack", "tcp.analysis.out_of_order", "tcp.analysis.lost_segment", "tcp.analysis.zero_window", "tcp.analysis.window_full", "tcp.analysis.ack_rtt", "tcp.flags.syn", "tcp.flags.fin", "tcp.flags.reset", "dns.qry.name", "dns.qry.type", "dns.flags.rcode", "dns.time", "dns.a", "dns.aaaa", "tls.handshake.version", "tls.handshake.type", "tls.alert_message.desc", "tls.handshake.extensions_server_name", "tls.handshake.extensions_alpn_str", "http.request.method", "http.response.code", "http.request.version", "http.content_length", "http.content_type", "http.content_range", "http.range", "http.accept_ranges", "http2.type", "http2.streamid"],
+  "areas": ["connections", "protocols", "errors", "dns", "tls", "http", "azure"],
+  "priority": {"summary": 1, "connections": 2, "errors": 2, "events": 3, "packets": 5},
+  "limits": {"events": 2500, "packets": 1200}
+}

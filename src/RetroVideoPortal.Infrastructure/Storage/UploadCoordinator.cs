@@ -1,17 +1,21 @@
-using System.Security.Cryptography;
-using Microsoft.EntityFrameworkCore;
 using RetroVideoPortal.Core;
-using RetroVideoPortal.Infrastructure.Persistence;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace RetroVideoPortal.Infrastructure.Storage;
 
-public sealed class UploadCoordinator(PortalDbContext db, BlobVideoStorage blobs, IPortalStore store, IConfiguration config)
+public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store, IConfiguration config,
+    ILogger<UploadCoordinator> logger, IOptions<UploadRuntimeSettings> runtimeOptions)
 {
+    private readonly UploadRuntimeSettings _runtime = runtimeOptions.Value;
     private readonly long _maxFileBytes = config.GetValue<long>("Uploads:MaxFileBytes", 2L * 1024 * 1024 * 1024);
     private readonly long _ownerQuota = config.GetValue<long>("Uploads:MaxBytesPerUser", 10L * 1024 * 1024 * 1024);
-    private readonly int _blockSize = config.GetValue("Uploads:BlockSizeBytes", 8 * 1024 * 1024);
-    private readonly int _parallelism = config.GetValue("Uploads:Parallelism", 4);
-    private readonly int _sessionHours = config.GetValue("Uploads:SessionHours", 24);
+    private readonly int _blockSize = Math.Clamp(config.GetValue("Uploads:BlockSizeBytes", 8 * 1024 * 1024), 1 * 1024 * 1024, 64 * 1024 * 1024);
+    private readonly int _parallelism = Math.Clamp(config.GetValue("Uploads:Parallelism", 4), 1, 16);
+    private readonly int _sessionHours = Math.Clamp(config.GetValue("Uploads:SessionHours", 24), 1, 168);
+    private readonly int _maxActiveSessions = Math.Clamp(config.GetValue("Uploads:MaxActiveSessionsPerUser", 5), 1, 50);
+    private readonly int _uploadTimeoutMs = Math.Clamp(config.GetValue("Uploads:UploadTimeoutMs", 120000), 1000, 600000);
+    private readonly int _verificationRecoverySeconds = Math.Clamp(runtimeOptions.Value.VerificationRecoverySeconds, 60, 86400);
 
     public async Task<UploadStartResponse> StartAsync(string ownerId, UploadStartRequest request, CancellationToken ct)
     {
@@ -24,12 +28,13 @@ public sealed class UploadCoordinator(PortalDbContext db, BlobVideoStorage blobs
         if (title.Length is < 1 or > 120) throw new InvalidDataException("Der Titel muss 1 bis 120 Zeichen lang sein.");
         if (request.Description?.Length > 2000) throw new InvalidDataException("Die Beschreibung darf höchstens 2000 Zeichen umfassen.");
 
-        UploadSessionEntity session;
-        if (!string.IsNullOrWhiteSpace(request.ExistingUploadId))
+        UploadSessionRecord session;
+        var isNew = string.IsNullOrWhiteSpace(request.ExistingUploadId);
+        if (!isNew)
         {
-            session = await db.UploadSessions.SingleOrDefaultAsync(x => x.Id == request.ExistingUploadId && x.OwnerId == ownerId, ct)
+            session = await store.GetUploadSessionAsync(ownerId, request.ExistingUploadId!, ct)
                 ?? throw new KeyNotFoundException("Die Upload-Sitzung wurde nicht gefunden.");
-            if (session.ExpiresUtc <= DateTimeOffset.UtcNow || session.Status is UploadStatus.Finalized or UploadStatus.Cancelled or UploadStatus.Expired)
+            if (session.ExpiresUtc <= DateTimeOffset.UtcNow || session.Status is UploadStatus.Cancelled or UploadStatus.Expired)
                 throw new InvalidOperationException("Die Upload-Sitzung ist abgelaufen oder geschlossen.");
             if (session.SizeBytes != request.SizeBytes || !string.Equals(session.FileName, fileName, StringComparison.Ordinal))
                 throw new InvalidDataException("Die ausgewählte Datei stimmt nicht mit der gespeicherten Upload-Sitzung überein.");
@@ -37,61 +42,229 @@ public sealed class UploadCoordinator(PortalDbContext db, BlobVideoStorage blobs
         else
         {
             var videos = await store.ListVideosAsync(ownerId, includeArchived: true, ct);
-            var active = await UploadSessionQueries.SumActiveBytesAsync(db, ownerId, DateTimeOffset.UtcNow, ct);
+            var activeSessions = (await store.ListUploadSessionsAsync(ownerId, ct))
+                .Where(x => x.ExpiresUtc > DateTimeOffset.UtcNow && x.Status is not (UploadStatus.Completed or UploadStatus.Finalized or UploadStatus.Cancelled or UploadStatus.Expired))
+                .ToArray();
+            if (activeSessions.Length >= _maxActiveSessions)
+                throw new InvalidDataException("Das Limit für gleichzeitig aktive Upload-Sitzungen wurde erreicht.");
+            var active = activeSessions.Sum(x => x.SizeBytes);
             if (videos.Sum(x => x.SizeBytes) + active + request.SizeBytes > _ownerQuota)
                 throw new InvalidDataException("Das konfigurierte Speicherlimit für diesen Benutzer würde überschritten.");
-            session = new UploadSessionEntity
-            {
-                Id = Guid.NewGuid().ToString("N"), OwnerId = ownerId,
-                TempBlobName = ownerId + "/" + Guid.NewGuid().ToString("N") + ".mp4",
-                FileName = fileName, Title = title, Description = request.Description?.Trim() ?? "",
-                SizeBytes = request.SizeBytes, CreatedUtc = DateTimeOffset.UtcNow,
-                ExpiresUtc = DateTimeOffset.UtcNow.AddHours(_sessionHours), Status = UploadStatus.Created
-            };
-            db.UploadSessions.Add(session);
+            var id = Guid.NewGuid().ToString("N");
+            session = new UploadSessionRecord(id, ownerId, id + "/source.mp4", fileName, title,
+                request.Description?.Trim() ?? "", request.SizeBytes, DateTimeOffset.UtcNow,
+                DateTimeOffset.UtcNow.AddHours(_sessionHours), UploadStatus.Uploading);
+            await store.AddUploadSessionAsync(session, ct);
+            logger.LogInformation("Upload.StatusPersisted UploadId {UploadId} Status {Status}", id, session.Status);
         }
-        session.Status = UploadStatus.Uploading;
-        await db.SaveChangesAsync(ct);
-        var sas = blobs.CreateWriteSas(session.TempBlobName, out var expires);
+        if (!isNew && session.Status is not (UploadStatus.Completed or UploadStatus.Finalized or UploadStatus.TransferCompleted or UploadStatus.Verifying or UploadStatus.Finalizing or UploadStatus.Failed))
+        {
+            var uploading = session with { Status = UploadStatus.Uploading };
+            if (!await store.UpdateUploadSessionAsync(session, uploading, ct)) throw new InvalidOperationException("Upload-Sitzung wurde parallel geändert. Bitte erneut versuchen.");
+            session = uploading;
+        }
+        return new UploadStartResponse(session.Id, "", session.ExpiresUtc, _blockSize, _parallelism, [],
+            _runtime.MaxRetryAttempts, _runtime.RetryBaseDelayMs, _uploadTimeoutMs, _runtime.ProgressReportIntervalMs,
+            session.Status, _runtime.RetryMaxDelayMs, _runtime.StatusPollIntervalMs,
+            _runtime.VerificationPollIntervalMs, _runtime.MaxPollIntervalMs, _runtime.VerificationRecoverySeconds);
+    }
+
+    public async Task<UploadSasResponse> CreateUploadSasAsync(string ownerId, string uploadId, CancellationToken ct)
+    {
+        var session = await store.GetUploadSessionAsync(ownerId, uploadId, ct)
+            ?? throw new KeyNotFoundException("Die Upload-Sitzung wurde nicht gefunden.");
+        if (session.ExpiresUtc <= DateTimeOffset.UtcNow || session.Status != UploadStatus.Uploading)
+            throw new InvalidOperationException("Für diese Upload-Sitzung kann keine Upload-SAS ausgestellt werden.");
+        var now = DateTimeOffset.UtcNow;
+        var sas = blobs.CreateWriteSas(session.TempBlobName, now, session.CreatedUtc, out var expires);
         var uploaded = await blobs.ListUncommittedBlockIdsAsync(session.TempBlobName, ct);
-        return new UploadStartResponse(session.Id, sas.ToString(), expires, _blockSize, _parallelism, uploaded);
+        if (!await store.UpdateUploadSessionAsync(session, session with { SasExpiresUtc = expires }, ct))
+            throw new InvalidOperationException("Die Upload-Sitzung wurde parallel geändert. Bitte SAS erneut anfordern.");
+        logger.LogInformation("Upload.SasIssued UploadId {UploadId} ExpiresUtc {ExpiresUtc}", session.Id, expires);
+        return new UploadSasResponse(sas.ToString(), expires, uploaded);
     }
 
     public async Task<VideoVersion> CompleteAsync(string ownerId, string uploadId, CancellationToken ct)
     {
-        var session = await db.UploadSessions.SingleOrDefaultAsync(x => x.Id == uploadId && x.OwnerId == ownerId, ct)
+        var session = await store.GetUploadSessionAsync(ownerId, uploadId, ct)
             ?? throw new KeyNotFoundException("Die Upload-Sitzung wurde nicht gefunden.");
         if (session.ExpiresUtc <= DateTimeOffset.UtcNow) throw new InvalidOperationException("Die Upload-Sitzung ist abgelaufen.");
-        if (session.Status == UploadStatus.Finalized) throw new InvalidOperationException("Diese Upload-Sitzung wurde bereits finalisiert.");
-        session.Status = UploadStatus.Validating;
-        await db.SaveChangesAsync(ct);
-        var videoId = Guid.NewGuid().ToString("N");
-        var finalBlobName = ownerId + "/" + videoId + ".mp4";
+        if (session.Status is UploadStatus.Completed or UploadStatus.Finalized)
+            return await store.GetVideoAsync(ownerId, session.Id, ct) ?? throw new InvalidOperationException("Der abgeschlossene Upload besitzt keinen gespeicherten Videodatensatz.");
+        if (session.Status is UploadStatus.Verifying or UploadStatus.Finalizing or UploadStatus.Validating)
+        {
+            var started = session.VerificationStartedUtc ?? session.ProgressReportedUtc ?? session.CreatedUtc;
+            if (started > DateTimeOffset.UtcNow.AddSeconds(-_verificationRecoverySeconds))
+                throw new UploadVerificationInProgressException("Die serverseitige Prüfung läuft bereits.");
+            var reset = session with { Status = UploadStatus.TransferCompleted, VerificationStartedUtc = null };
+            if (!await store.UpdateUploadSessionAsync(session, reset, ct))
+            {
+                var latest = await store.GetUploadSessionAsync(ownerId, uploadId, ct);
+                if (latest?.Status is UploadStatus.Completed or UploadStatus.Finalized)
+                    return await store.GetVideoAsync(ownerId, uploadId, ct) ?? throw new InvalidOperationException("Der abgeschlossene Upload besitzt keinen gespeicherten Videodatensatz.");
+                throw new UploadVerificationInProgressException("Die serverseitige Prüfung läuft bereits.");
+            }
+            session = reset;
+            logger.LogWarning("Upload.VerificationRecoveryClaimed UploadId {UploadId} PreviousStartedUtc {PreviousStartedUtc}", uploadId, started);
+        }
+        if (session.Status is not (UploadStatus.Uploading or UploadStatus.TransferCompleted or UploadStatus.Failed or UploadStatus.Uploaded))
+            throw new InvalidOperationException("Der Upload kann in diesem Status nicht geprüft werden.");
+        var verificationStarted = DateTimeOffset.UtcNow;
+        var verifying = session with
+        {
+            Status = UploadStatus.Verifying,
+            TransferCompletedUtc = session.TransferCompletedUtc ?? DateTimeOffset.UtcNow,
+            VerificationStartedUtc = verificationStarted
+        };
+        var claimed = false;
+        for (var attempt = 0; attempt < 3 && !claimed; attempt++)
+        {
+            claimed = await store.UpdateUploadSessionAsync(session, verifying, ct);
+            if (claimed) break;
+            var latest = await store.GetUploadSessionAsync(ownerId, uploadId, ct);
+            if (latest?.Status is UploadStatus.Completed or UploadStatus.Finalized)
+                return await store.GetVideoAsync(ownerId, uploadId, ct) ?? throw new InvalidOperationException("Der abgeschlossene Upload besitzt keinen gespeicherten Videodatensatz.");
+            if (latest?.Status is UploadStatus.Verifying or UploadStatus.Finalizing or UploadStatus.Validating)
+                throw new UploadVerificationInProgressException("Die serverseitige Prüfung läuft bereits.");
+            if (latest is null || latest.Status is not (UploadStatus.Uploading or UploadStatus.TransferCompleted or UploadStatus.Failed or UploadStatus.Uploaded))
+                throw new InvalidOperationException("Die Upload-Sitzung wurde parallel geändert.");
+            session = latest;
+            verifying = session with
+            {
+                Status = UploadStatus.Verifying,
+                TransferCompletedUtc = session.TransferCompletedUtc ?? DateTimeOffset.UtcNow,
+                VerificationStartedUtc = verificationStarted
+            };
+        }
+        if (!claimed) throw new InvalidOperationException("Die Upload-Sitzung wurde mehrfach parallel geändert.");
+        logger.LogInformation("Upload.StatusPersisted UploadId {UploadId} Status {Status}", uploadId, UploadStatus.Verifying);
+        logger.LogInformation("Upload.VerificationStarted UploadId {UploadId}", uploadId);
         try
         {
-            var verified = await blobs.ValidateAndPromoteAsync(session.TempBlobName, finalBlobName, session.SizeBytes, ct);
+            var videoId = session.Id;
+            var legacyBlobName = session.TempBlobName.StartsWith(ownerId + "/", StringComparison.Ordinal)
+                ? ownerId + "/" + videoId + ".mp4"
+                : videoId + "/version-001.mp4";
+            var finalBlobName = session.FinalizedBlobName.Length > 0 ? session.FinalizedBlobName : legacyBlobName;
+            var verified = await blobs.ValidateAndPromoteAsync(uploadId, session.TempBlobName, finalBlobName, session.SizeBytes, async (sourceEtag, actualSize, token) =>
+            {
+                var latest = await store.GetUploadSessionAsync(ownerId, uploadId, token)
+                    ?? throw new KeyNotFoundException("Upload-Sitzung wurde während der Finalisierung entfernt.");
+                if (latest.Status != UploadStatus.Verifying || latest.VerificationStartedUtc != verificationStarted)
+                    throw new UploadVerificationInProgressException("Die Finalisierung wurde von einem parallelen Lauf übernommen.");
+                if (!await store.UpdateUploadSessionAsync(latest, latest with
+                    {
+                        Status = UploadStatus.Finalizing, SourceETag = sourceEtag,
+                        ActualFileSize = actualSize, FinalizedBlobName = finalBlobName
+                    }, token))
+                    throw new UploadVerificationInProgressException("Der Finalisierungsstatus konnte wegen eines parallelen Updates nicht übernommen werden.");
+            }, async (copyId, token) =>
+            {
+                var latest = await store.GetUploadSessionAsync(ownerId, uploadId, token)
+                    ?? throw new KeyNotFoundException("Upload-Sitzung wurde während der Kopie entfernt.");
+                if (latest.Status == UploadStatus.Finalizing)
+                    await store.UpdateUploadSessionAsync(latest, latest with { CopyOperationId = copyId }, token);
+            }, ct);
+            logger.LogInformation("Upload.SizeVerificationPassed UploadId {UploadId} ExpectedBytes {ExpectedBytes} ActualBytes {ActualBytes} ETag {ETag}", uploadId, session.SizeBytes, verified.Size, verified.ETag);
             var video = new VideoVersion(videoId, ownerId, session.Title, session.Description, finalBlobName,
-                session.FileName, verified.Size, verified.Sha256, 1, DateTimeOffset.UtcNow);
-            await store.AddVideoAsync(video, ct);
-            session.Status = UploadStatus.Finalized;
-            await db.SaveChangesAsync(ct);
-            return video;
+                session.FileName, verified.Size, "", 1, DateTimeOffset.UtcNow, false, verified.ETag, verified.ContentType);
+            var storedVideo = await store.GetVideoAsync(ownerId, videoId, ct) ?? await store.AddVideoAsync(video, ct);
+            var current = await store.GetUploadSessionAsync(ownerId, uploadId, ct) ?? throw new KeyNotFoundException("Upload-Sitzung wurde während der Prüfung entfernt.");
+            if (current.Status == UploadStatus.Completed) return storedVideo;
+            if (current.Status != UploadStatus.Finalizing || current.VerificationStartedUtc != verificationStarted)
+                throw new UploadVerificationInProgressException("Die Verifizierung wurde von einem neueren Wiederherstellungslauf übernommen.");
+            if (!await store.UpdateUploadSessionAsync(current, current with { Status = UploadStatus.Completed,
+                    VerificationStartedUtc = null, VerificationCompletedUtc = DateTimeOffset.UtcNow,
+                    SourceETag = verified.SourceETag, FinalizedETag = verified.ETag,
+                    ActualFileSize = verified.Size, VideoVersionId = videoId, FinalizedBlobName = finalBlobName,
+                    CopyOperationId = string.IsNullOrEmpty(verified.CopyOperationId) ? current.CopyOperationId : verified.CopyOperationId,
+                    FailureReasonCode = "" }, ct))
+            {
+                var latest = await store.GetUploadSessionAsync(ownerId, uploadId, ct);
+                if (latest?.Status != UploadStatus.Completed)
+                    throw new UploadVerificationInProgressException("Der Abschluss wird von einem parallelen Wiederherstellungslauf gespeichert.");
+            }
+            logger.LogInformation("Upload.Completed UploadId {UploadId} VerificationDurationMs {VerificationDurationMs}", uploadId, (DateTimeOffset.UtcNow - verificationStarted).TotalMilliseconds);
+            logger.LogInformation("Upload.StatusPersisted UploadId {UploadId} Status {Status}", uploadId, UploadStatus.Completed);
+            return storedVideo;
+        }
+        catch (UploadVerificationInProgressException)
+        {
+            throw;
         }
         catch
         {
-            session.Status = UploadStatus.Failed;
-            await db.SaveChangesAsync(CancellationToken.None);
+            var latest = await store.GetUploadSessionAsync(ownerId, uploadId, CancellationToken.None);
+            if (latest is not null && (latest.Status is UploadStatus.Verifying or UploadStatus.Finalizing) && latest.VerificationStartedUtc == verificationStarted)
+                await store.UpdateUploadSessionAsync(latest, latest with { Status = UploadStatus.Failed, VerificationStartedUtc = null, FailureReasonCode = "FINALIZATION_FAILED" }, CancellationToken.None);
+            logger.LogError("Upload.VerificationFailed UploadId {UploadId}", uploadId);
             throw;
         }
     }
 
+    public async Task<UploadProgressResponse> GetProgressAsync(string ownerId, string uploadId, CancellationToken ct = default)
+    {
+        var session = await store.GetUploadSessionAsync(ownerId, uploadId, ct) ?? throw new KeyNotFoundException("Die Upload-Sitzung wurde nicht gefunden.");
+        var message = session.Status switch
+        {
+            UploadStatus.Uploading => "Dateiblöcke werden direkt in Storage übertragen.",
+            UploadStatus.TransferCompleted or UploadStatus.Uploaded => "Übertragung wurde clientseitig gemeldet; Storage-Prüfung steht aus.",
+            UploadStatus.Verifying or UploadStatus.Validating => "Storage und MP4-Container werden serverseitig überprüft.",
+            UploadStatus.Finalizing => "MP4 geprüft; storage-interne Videoversion wird finalisiert.",
+            UploadStatus.Completed or UploadStatus.Finalized => "MP4 geprüft und Version gespeichert.",
+            UploadStatus.Failed => "Die Prüfung ist fehlgeschlagen. Die Sitzung kann fortgesetzt werden.",
+            UploadStatus.Cancelled => "Upload wurde abgebrochen.",
+            UploadStatus.Expired => "Upload-Sitzung ist abgelaufen.",
+            _ => "Upload-Sitzung ist bereit."
+        };
+        return ProgressResponse(session, message);
+    }
+
+    public async Task<UploadProgressResponse> ReportProgressAsync(string ownerId, string uploadId, UploadProgressRequest request, CancellationToken ct = default)
+    {
+        var session = await store.GetUploadSessionAsync(ownerId, uploadId, ct) ?? throw new KeyNotFoundException("Die Upload-Sitzung wurde nicht gefunden.");
+        if (session.ExpiresUtc <= DateTimeOffset.UtcNow) throw new InvalidOperationException("Die Upload-Sitzung ist abgelaufen.");
+        if (request.TotalBytes != session.SizeBytes || request.BytesTransferred < 0 || request.BytesTransferred > session.SizeBytes)
+            throw new InvalidDataException("Die gemeldeten Fortschrittswerte passen nicht zur Upload-Sitzung.");
+        if (session.Status is UploadStatus.Completed or UploadStatus.Finalized or UploadStatus.Cancelled or UploadStatus.Expired)
+            return ProgressResponse(session, "Der Upload ist geschlossen.");
+        if (session.Status is UploadStatus.Verifying or UploadStatus.Finalizing or UploadStatus.Validating)
+            return ProgressResponse(session, "Serverseitige Prüfung läuft; Clientfortschritt ändert den Prüfstatus nicht.");
+        var now = DateTimeOffset.UtcNow;
+        var transferDone = string.Equals(request.Status, "TRANSFER_COMPLETED", StringComparison.OrdinalIgnoreCase);
+        if (!transferDone && session.ProgressReportedUtc is { } reported && (now - reported).TotalMilliseconds < _runtime.ProgressReportIntervalMs)
+            return ProgressResponse(session, "Fortschritt clientgemeldet; Statusupdates werden begrenzt gespeichert.");
+        var next = session with
+        {
+            ClientReportedBytes = Math.Max(session.ClientReportedBytes, request.BytesTransferred),
+            ProgressReportedUtc = now,
+            Status = transferDone ? UploadStatus.TransferCompleted : session.Status,
+            TransferCompletedUtc = transferDone ? now : session.TransferCompletedUtc
+        };
+        if (!await store.UpdateUploadSessionAsync(session, next, ct))
+        {
+            var latest = await store.GetUploadSessionAsync(ownerId, uploadId, ct) ?? throw new KeyNotFoundException("Upload-Sitzung wurde entfernt.");
+            return ProgressResponse(latest, "Fortschritt clientgemeldet; paralleles Update erkannt.");
+        }
+        logger.LogInformation("Upload.ProgressReported UploadId {UploadId} Bytes {BytesTransferred} TotalBytes {TotalBytes} TransferCompleted {TransferCompleted}", uploadId, next.ClientReportedBytes, next.SizeBytes, transferDone);
+        logger.LogInformation("Upload.StatusPersisted UploadId {UploadId} Status {Status}", uploadId, next.Status);
+        if (transferDone) logger.LogInformation("Upload.TransferCompleted UploadId {UploadId} Source {Source}", uploadId, "ClientReportedAfterBlobCommit");
+        return ProgressResponse(next, transferDone ? "Übertragung clientseitig beendet gemeldet; Storage-Prüfung ausstehend." : "Fortschritt clientgemeldet; nicht serverseitig verifiziert.");
+    }
+
+    private UploadProgressResponse ProgressResponse(UploadSessionRecord session, string? message) =>
+        new(session.Id, session.Status, session.SizeBytes, session.ExpiresUtc, message, session.ClientReportedBytes,
+            session.SizeBytes == 0 ? 0 : Math.Round(session.ClientReportedBytes * 100d / session.SizeBytes, 2), MeasurementSource.ClientReported,
+            session.VerificationStartedUtc, _runtime.ProgressReportIntervalMs, _runtime.MaxRetryAttempts,
+            _runtime.RetryBaseDelayMs, _runtime.RetryMaxDelayMs, _runtime.StatusPollIntervalMs,
+            _runtime.VerificationPollIntervalMs, _runtime.MaxPollIntervalMs, _runtime.VerificationRecoverySeconds);
+
     public async Task CancelAsync(string ownerId, string uploadId, CancellationToken ct)
     {
-        var session = await db.UploadSessions.SingleOrDefaultAsync(x => x.Id == uploadId && x.OwnerId == ownerId, ct)
-            ?? throw new KeyNotFoundException("Die Upload-Sitzung wurde nicht gefunden.");
-        if (session.Status == UploadStatus.Finalized) throw new InvalidOperationException("Finalisierte Versionen können nicht als Upload abgebrochen werden.");
-        session.Status = UploadStatus.Cancelled;
-        await db.SaveChangesAsync(ct);
-        await blobs.DeleteAsync(blobs.TemporaryContainerName, session.TempBlobName, ct);
+        var session = await store.GetUploadSessionAsync(ownerId, uploadId, ct) ?? throw new KeyNotFoundException("Die Upload-Sitzung wurde nicht gefunden.");
+        if (session.Status is UploadStatus.Completed or UploadStatus.Finalized or UploadStatus.Verifying or UploadStatus.Finalizing or UploadStatus.Validating)
+            throw new InvalidOperationException("Eine abgeschlossene oder gerade geprüfte Version kann nicht als Upload abgebrochen werden.");
+        if (!await store.UpdateUploadSessionAsync(session, session with { Status = UploadStatus.Cancelled }, ct))
+            throw new InvalidOperationException("Die Upload-Sitzung wurde parallel geändert.");
     }
 }

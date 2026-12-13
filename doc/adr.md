@@ -10,9 +10,11 @@ SQLite ausschließlich für Identity und Portaleinstellungen; persistent, gesch�
 - Challenge: gleiche Partition, RowKey=challenge; CodeHmac, ExpiresUtc, Attempts, ConsumedUtc.
 - Acknowledgment: gleiche Partition, RowKey=ack; RecipientEmail, ShareId, VersionId, AcknowledgedUtc. Nur einmal per bedingtem Insert/Transaktion.
 - MailEvent: gleiche Partition, RowKey=event:<provider-event-id>; EventType, EventUtc.
+- UploadSession: PartitionKey=OwnerId, RowKey=UploadId; temporärer Blob-Key, Metadaten, erwartete Größe, Status, Erstell-/Ablaufzeit; ETag-Updates.
+- PlaybackSession: PartitionKey=ShareId, RowKey=PlaybackSessionId; VideoVersionId, Player-/Transferstatus, Played-/Buffered-Ranges (je maximal 100), Position, Dauer, Sequenz und Messquelle.
 Vorschlag: Owner-/Provider-Lookup-Indizes als separate Table-Entitäten, konsistent reparierbar. ETags und atomare Transaktionen je Freigabepartition; keine Cross-Partition-Atomarität versprechen. Blob-Upload-Fehler und verwaiste Blobs bereinigen. Alternative SQL für alles widerspricht vereinbarter Storage-Aufteilung.
 ## ADR-003 — Zugriff und Widerruf
-Zufälliger hochentropischer Linktoken (nur Digest speichern), separater Einmalcode per Mail, HMAC mit serverseitigem Secret, kurze Gültigkeit (Vorschlag 10 min), 5 Fehlversuche, atomarer Verbrauch, Rate-Limits, kein Code in Logs. Nach Prüfung eingeschränkte Empfängersitzung; kurz gültiger Abspielpfad über Portal-Proxy (Vorschlag statt direkt nutzbarer SAS, da Widerruf bei jeder neuen Range-Anfrage prüfbar sein soll). Laufende Streams ggf. abbrechen; bereits empfangene Bytes nicht rückholbar. HTTPS, CSRF, Cookie-Schutz, keine Secrets in Git. Jede Abspiel-/Bestätigungsanfrage prüft Ablauf, Widerruf, Version und Sitzung. Rollen- und Objektzugriffsprüfungen serverseitig. Alternative SAS: Restlaufzeit trotz Widerruf.
+Zufälliger hochentropischer Linktoken (nur Digest speichern), separater Einmalcode per Mail, HMAC mit serverseitigem Secret, 10 Minuten Codegültigkeit, 5 Fehlversuche, atomarer Verbrauch, Rate-Limits, kein Code in Logs. Nach Prüfung eingeschränkte Empfängersitzung und auf eine finale Videoversion beschränktes Read-SAS (Standard 15 Minuten, maximal bis zum Share-Ablauf). Der Browser streamt direkt aus Blob Storage; Heartbeat und SAS-Erneuerung prüfen Sitzung, Share, Version und Widerruf. Bereits ausgestellte SAS-Links funktionieren bis Ablauf weiter; bereits empfangene Bytes sind nicht rückholbar. HTTPS, CSRF, Cookie-Schutz, keine Secrets in Git.
 ## ADR-004 — Zwei unabhängige Statusachsen
 Mailadapter: zunächst ausstehend, danach Versendet nur bei Providerannahme, Zugestellt nur bei verifiziertem Zustellereignis, Fehler separat. Webhook authentifizieren, deduplizieren, Reihenfolge robust behandeln. Kenntnisnahme: Nicht erforderlich / Offen / Bestätigt; unveränderlicher expliziter UTC-Beleg. Kein Status aus Playback abgeleitet. Lokaler Testadapter mit simulierten Zustellereignissen; Anbieter offen.
 ## ADR-005 — Betrieb
@@ -26,3 +28,10 @@ Die folgenden Zusatzentscheidungen wurden lokal umgesetzt bzw. bleiben als Roadm
 - [ADR-008 — PWA und mobile Unterstützung](adr/adr-008-pwa-mobile.md) (Roadmap)
 - [ADR-009 — Smartphone-Teilen-Menü](adr/adr-009-share-target.md) (Roadmap)
 - [ADR-010 — Videoformate und Codecs](adr/adr-010-videoformate.md)
+- [ADR-011 — Direkte Videowiedergabe und Telemetrie](adr/adr-011-direktstreaming-telemetrie.md)
+- [ADR-012 — Upload-Verifikation und idempotente Finalisierung](../docs/ADR/ADR-012-upload-verifikation.md)
+- [ADR-013 — Streaming, Telemetrie und SAS-Ablauf](../docs/ADR/ADR-013-streaming-und-sas.md)
+- [ADR-014 — Uploadparameter und lokale Benchmarkmethodik](../docs/ADR/ADR-014-upload-tuning.md)
+- [ADR-015 — PcapToLLM Exportpriorität und TCP-Fenster](../docs/ADR/ADR-015-pcap-analyse.md)
+- [ADR-016 — Datensparsame Statusmessung](../docs/ADR/ADR-016-telemetrie-datenschutz.md)
+- [ADR-018 — Blob-SAS, getrennte Uploadbereiche und unveränderliche Videoversionen](../docs/ADR/ADR-018-sas-und-immutable-video-versions.md)

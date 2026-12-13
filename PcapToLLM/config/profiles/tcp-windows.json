@@ -1,0 +1,23 @@
+{
+  "name": "tcp-windows",
+  "description": "TCP-Empfangsfenster und beobachtete Phasen",
+  "filter": "",
+  "areas": [
+    "connections",
+    "errors",
+    "tcp-windows",
+    "streaming"
+  ],
+  "priority": {
+    "summary": 1,
+    "connections": 2,
+    "errors": 2,
+    "time_series": 3,
+    "events": 3,
+    "packets": 5
+  },
+  "limits": {
+    "events": 5000,
+    "packets": 2000
+  }
+}

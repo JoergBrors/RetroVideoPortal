@@ -15,6 +15,9 @@ public sealed class ShareWorkflow(IPortalStore store, IPortalMailSender mail, Po
         string message, ShareMode mode, DateTimeOffset expiresUtc, bool oneTime, CancellationToken ct)
     {
         if (!string.Equals(video.OwnerId, ownerId, StringComparison.Ordinal)) throw new UnauthorizedAccessException();
+        var upload = await store.GetUploadSessionAsync(ownerId, video.Id, ct);
+        if (upload is not null && upload.Status is not (UploadStatus.Completed or UploadStatus.Finalized))
+            throw new InvalidOperationException("Diese Videoversion ist erst nach abgeschlossener Upload-Finalisierung freigabefähig.");
         if (!recipient.Contains('@') || !recipient.Split('@').Last().EndsWith(".test", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Lokale E-Mail-Freigaben sind auf synthetische .test-Adressen beschränkt.");
         if (expiresUtc <= DateTimeOffset.UtcNow || expiresUtc > DateTimeOffset.UtcNow.AddDays(30))
@@ -80,9 +83,9 @@ public sealed class ShareWorkflow(IPortalStore store, IPortalMailSender mail, Po
         return correct;
     }
 
-    public string CreateAccessTicket(string shareId, DateTimeOffset expiry)
+    public string CreateAccessTicket(string shareId, DateTimeOffset expiry, TimeSpan? lifetime = null)
     {
-        var expires = DateTimeOffset.UtcNow.AddMinutes(5);
+        var expires = DateTimeOffset.UtcNow.Add(lifetime ?? TimeSpan.FromMinutes(5));
         if (expiry < expires) expires = expiry;
         return _accessProtector.Protect(shareId + "|" + expires.ToUnixTimeSeconds());
     }

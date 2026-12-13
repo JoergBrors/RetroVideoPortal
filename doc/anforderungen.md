@@ -1,19 +1,23 @@
 # Projektanforderungen — 0.1.0
 
+## Netzwerk- und Performanceergänzung
+
+Uploadparallelität, Blockgröße, Retry/Timeout und Fortschrittsintervall werden serverseitig konfiguriert und an den Browser übergeben. Clientfortschritt ist nicht verifiziert. Blobgröße/-typ/ETag/Content-Type und MP4-Brand werden serverseitig kontrolliert. Netzwerkmetadatenaggregate und lokale Diagnoseprofile sind in [PcapToLLM](../PcapToLLM/README.md) dokumentiert. Siehe [Testbericht](../TEST_REPORT.md) für nicht verfügbare lokale End-to-End-Prüfungen.
+
 ## Umsetzung
 
-- ASP.NET Core 10 LTS Razor Pages, ASP.NET Core Identity, SQLite für Konten/Upload-Sitzungen, Azure Blob/Table Storage und lokal Azurite. Docker Compose startet Portal, Azurite und Mailpit mit persistenten Volumes.
+- ASP.NET Core 10 LTS Razor Pages, ASP.NET Core Identity und SQLite für Konten; Azure Blob/Table Storage für Videos, Upload-/Wiedergabesitzungen und Freigaben; lokal Azurite. Docker Compose startet Portal, Azurite und Mailpit mit persistenten Volumes.
 - Anmelde-Landingpage; keine offene Registrierung. Admin legt Admins/Uploader mit temporärem Kennwort an. Kennwortwechsel beim ersten Login, Benutzer deaktivierbar, letzter Admin geschützt.
 - Uploader dürfen nur eigene Videos und Freigaben verwalten. Upload als fortsetzbare MP4-Blockübertragung an einen privaten Temporärcontainer; serverseitige Containerprüfung, Größe, Hash und Übernahme in privaten Video-Container.
 - Freigabe mit Empfängeradresse, Nachricht, Ablauf und Modus Nur Zustellung/Kenntnisnahme. SMTP-/Mailpit-Betrieb und Empfänger sind lokal auf `.test` beschränkt.
 - Der Empfänger öffnet den persönlichen Link und fordert einen separaten sechsstelligen Einmalcode an. Code verfällt nach zehn Minuten, maximal fünf Fehlversuche, einmalige Verwendung; es wird nur ein HMAC gespeichert. Mailstatus und optionale Kenntnisnahme sind unabhängig.
 - Die einmalige Freigabe kann nach erfolgreicher Codeprüfung kein zweites Mal eingelöst werden. Browserwiedergabe und ein optionaler Streaming-Link für externe Player sind bis zu fünf Minuten möglich; jede Anfrage prüft Widerruf und Ablauf.
-- Videozugriff über privaten Portalendpunkt mit HTTP-Range statt öffentlichem Blob. Es gilt: bereits heruntergeladene Bytes oder ein externer Player-Cache lassen sich nicht zurückholen.
+- Videozugriff direkt aus privaten Blob-Containern mit HTTP Range statt Portal-Proxy. Playback- und Download-SAS sind getrennt, blobgebunden und Read-only. Bereits ausgestellte SAS können bis Ablauf weiterverwendet werden.
 
 ## Upload und mobile Nutzung
 
 - Dateiauswahl, Drag & Drop, Fortschritt, Größe, Geschwindigkeit/Restzeit, Pause/Fortsetzen und Abbruch. Mobile Galerie-/Dateiauswahl und Kameraoption hängen vom Browser/OS ab.
-- Standardlimit 2 GiB pro Datei, 10 GiB je Uploader; konfigurierbar. Standard-Blockgröße 8 MiB, vier parallele Blöcke, SAS 60 Minuten. Keine automatische Konvertierung.
+- Standardlimit 2 GiB pro Datei, 10 GiB je Uploader; konfigurierbar. Standard-Blockgröße 8 MiB, vier parallele Blöcke, Upload-SAS 30 Minuten mit maximal 120 Minuten Gesamtlebensdauer. Fünf aktive Uploads je Benutzer. Keine automatische Konvertierung.
 - Nur Container und MP4-Brand werden geprüft. Die Implementierung verspricht keine H.264/AAC-Kompatibilität und macht keine vollständige Codec-/Malwareprüfung.
 - Der Android-Share-Target-/PWA- und iOS-Share-Extension-Vorschlag ist nicht implementiert. Die frühere Demo markiert Betriebssystemaktionen als Simulation.
 

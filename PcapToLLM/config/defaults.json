@@ -1,0 +1,14 @@
+{
+  "profile": "general",
+  "budget_mode": "standard",
+  "max_packets": 2000,
+  "max_tokens": 20000,
+  "max_size_mb": 5,
+  "anonymize": true,
+  "include_hostnames": false,
+  "bucket_seconds": 1,
+  "event_limit": 1000,
+  "progress_interval": 10000,
+  "max_streams": 5000,
+  "create_zip": false
+}

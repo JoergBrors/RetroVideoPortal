@@ -8,16 +8,21 @@ using RetroVideoPortal.Infrastructure.Services;
 namespace RetroVideoPortal.Web.Pages.Recipient;
 
 [EnableRateLimiting("recipient-code")]
-public sealed class AccessModel(ShareWorkflow workflow, IPortalStore store, IConfiguration configuration) : PageModel
+public sealed class AccessModel(ShareWorkflow workflow, PlaybackSessionService playback, IPortalStore store, IConfiguration configuration, IWebHostEnvironment environment) : PageModel
 {
     [BindProperty] public CodeInput Input { get; set; } = new();
     [FromRoute] public string Token { get; set; } = "";
     public ShareRecord? Share { get; private set; }
     public string VideoTitle { get; private set; } = "";
+    public string VideoDescription { get; private set; } = "";
     public string? Notice { get; private set; }
     public bool Authorized { get; private set; }
     public bool CodeWasRequested { get; private set; }
     public string? ExternalPlayerUrl { get; private set; }
+    public string? PlaybackSessionId { get; private set; }
+    public DateTimeOffset PlaybackSasExpiresUtc { get; private set; }
+    public int HeartbeatIntervalSeconds { get; } = configuration.GetValue("Playback:HeartbeatSeconds", 10);
+    public int RenewalLeadSeconds { get; } = configuration.GetValue("Playback:RenewalLeadSeconds", 60);
 
     public async Task<IActionResult> OnGetAsync(string token)
     {
@@ -29,9 +34,18 @@ public sealed class AccessModel(ShareWorkflow workflow, IPortalStore store, ICon
         if (Share.OneTime && Share.LinkConsumedUtc.HasValue && !Authorized) Share = null;
         if (Authorized && ticket.HasValue)
         {
-            var origin = (configuration["Portal:PublicOrigin"] ?? $"{Request.Scheme}://{Request.Host}").TrimEnd('/');
-            var playerTicket = workflow.CreateAccessTicket(Share!.Id, Share.ExpiresUtc);
-            ExternalPlayerUrl = $"{origin}/watch/{Uri.EscapeDataString(Share.Id)}?ticket={Uri.EscapeDataString(playerTicket)}";
+            var video = await store.GetVideoAsync(Share!.OwnerId, Share.VideoVersionId, HttpContext.RequestAborted);
+            if (video is not null)
+            {
+                try
+                {
+                    var created = await playback.StartAsync(Share, video, HttpContext.RequestAborted);
+                    PlaybackSessionId = created.Session.Id;
+                    PlaybackSasExpiresUtc = created.SasExpiresUtc;
+                    ExternalPlayerUrl = created.SasUri.ToString();
+                }
+                catch (InvalidOperationException e) { Notice = e.Message; }
+            }
         }
         return Page();
     }
@@ -61,10 +75,11 @@ public sealed class AccessModel(ShareWorkflow workflow, IPortalStore store, ICon
             {
                 var share = await workflow.FindByRawTokenAsync(Token, HttpContext.RequestAborted);
                 if (share is null) return NotFound();
-                Response.Cookies.Append("rvp-recipient", workflow.CreateAccessTicket(share.Id, share.ExpiresUtc), new CookieOptions
+                var playbackLifetime = TimeSpan.FromMinutes(configuration.GetValue("Playback:SessionLifetimeMinutes", 60));
+                Response.Cookies.Append("rvp-recipient", workflow.CreateAccessTicket(share.Id, share.ExpiresUtc, playbackLifetime), new CookieOptions
                 {
-                    HttpOnly = true, Secure = Request.IsHttps, SameSite = SameSiteMode.Strict,
-                    Expires = DateTimeOffset.UtcNow.AddMinutes(5), IsEssential = true, Path = "/"
+                    HttpOnly = true, Secure = !environment.IsDevelopment() || Request.IsHttps, SameSite = SameSiteMode.Strict,
+                    Expires = DateTimeOffset.UtcNow.Add(playbackLifetime), IsEssential = true, Path = "/"
                 });
                 return RedirectToPage("/Recipient/Access", new { token = Token });
             }
@@ -95,9 +110,10 @@ public sealed class AccessModel(ShareWorkflow workflow, IPortalStore store, ICon
     {
         Share = await workflow.FindByRawTokenAsync(Token, HttpContext.RequestAborted);
         if (Share is null || Share.Status != ShareStatus.Active) { Share = null; return; }
-        var video = await store.GetVideoByIdAsync(Share.VideoVersionId, HttpContext.RequestAborted);
+        var video = await store.GetVideoAsync(Share.OwnerId, Share.VideoVersionId, HttpContext.RequestAborted);
         if (video is null) { Share = null; return; }
         VideoTitle = video.Title;
+        VideoDescription = video.Description;
     }
 
     public sealed class CodeInput { [Required, RegularExpression("^[0-9]{6}$")] public string Code { get; set; } = ""; }

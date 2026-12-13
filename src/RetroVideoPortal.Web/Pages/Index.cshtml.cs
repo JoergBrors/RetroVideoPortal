@@ -1,11 +1,13 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Identity;
 using RetroVideoPortal.Infrastructure.Persistence;
 using System.ComponentModel.DataAnnotations;
 
 namespace RetroVideoPortal.Web.Pages;
 
+[EnableRateLimiting("login")]
 public class IndexModel(UserManager<PortalUser> users, SignInManager<PortalUser> signInManager) : PageModel
 {
     [BindProperty] public LoginInput Input { get; set; } = new();

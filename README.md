@@ -18,11 +18,12 @@ Stoppen: `docker compose down`. Die Daten bleiben in den Docker-Volumes. Vollst�
 ## Funktionen in 0.1.0
 
 - Anmelde-Landingpage und Benutzer-/Rollenpflege (Admin, Uploader), gesperrte offene Registrierung.
-- Direkter, fortsetzbarer Azure-Blockupload mit Status, Rate, Restzeit und Abbruch; private temporäre und endgültige Container.
-- Serverprüfung auf MP4-Container, Größenlimit und SHA-256; Videoübersicht und Archivierung.
+- Direkter, fortsetzbarer Azure-Blockupload mit blobgebundenem Write-SAS, maximaler SAS-Laufzeit, Status, Rate, Restzeit und verzögertem Cleanup; private temporäre und endgültige Container.
+- Serverprüfung auf MP4-Container, Größe, Content-Type, Block Blob, ETag und begrenzte Header-Range; serverseitiger Blocktransfer in unveränderliche Versionen. Upload-Sitzungen liegen in Azure Table Storage.
 - Empfängerfreigabe an `.test`-Adressen, Ablauf (bis 30 Tage), Widerruf, optional einmalige Codefreigabe, Mailstatus und optionale Kenntnisnahme.
 - Einmalcode ist zehn Minuten gültig, wird nur als HMAC gespeichert und nach höchstens fünf Prüfversuchen gesperrt.
-- HTML5-Player mit HTTP-Range; nach Codeprüfung ist zusätzlich ein fünf Minuten gültiger Streaming-Link für externe Player verfügbar. Der Portal-Endpunkt prüft Ablauf und Widerruf bei jedem Abruf.
+- HTML5-Player und direkter Streaming-Link für externe Player mit HTTP Range sowie separatem Read-only-Downloadlink aus privatem Blob Storage. Standard-SAS-Laufzeit 15 Minuten; Heartbeat und Erneuerung prüfen Freigabe/Widerruf. Bereits ausgestellte SAS-Links funktionieren bis zum Ablauf weiter.
+- Playback-Sitzungen und zusammengefasste Player-Telemetrie (Standardheartbeat 10 Sekunden) in Azure Table Storage; exakte Streaming-Bytes bleiben unbekannt.
 - Persistente SQLite-/Azurite-/Mailpit-Volumes, `/health`, Bereinigung abgelaufener Uploads und rollenbasierte Seiten.
 
 ## Tests und lokale Entwicklung
@@ -36,14 +37,15 @@ dotnet test RetroVideoPortal.slnx
 
 Zum Starten ohne Docker müssen Azurite und Mailpit separat lokal laufen. Dann aus `src/RetroVideoPortal.Web` `dotnet run` ausführen und `Storage__ConnectionString`, `Storage__PublicBlobEndpoint`, `Portal__BaseUrl`, `Portal__PublicOrigin` und `Mail__Host` passend setzen. Admin-Einrichtung: `dotnet run -- --init-admin` in einem interaktiven Terminal.
 
-Die MP4-Grenzen, Uploadgröße (Standard 2 GiB), Benutzerquote (10 GiB) und parallelen Blockuploads sind unter `Uploads` konfigurierbar. Storage-Verbindungsdaten werden über Umgebungsvariablen oder lokale Secret-Konfiguration übergeben, nie in Git einchecken.
+Die MP4-Grenzen, Uploadgröße (Standard 2 GiB), Benutzerquote (10 GiB) und parallelen Blockuploads sind unter `Uploads` konfigurierbar. Zweckgebundene Request-Limits und Uploadstatus-/Retryintervalle stehen unter `RateLimiting` und `Upload`; siehe [Rate-Limit-Diagnose](docs/RATE_LIMITING.md). Storage-Verbindungsdaten werden über Umgebungsvariablen oder lokale Secret-Konfiguration übergeben, nie in Git einchecken.
 
 ## Betriebs- und Sicherheitsgrenzen
 
 - Die Compose-Ports sind an `127.0.0.1` gebunden. Compose läuft im Development-Modus für lokale HTTP-Demos; die Datei ist nicht als öffentliche Produktivbereitstellung gedacht.
 - SMTP ist auf localhost/Mailpit begrenzt; Mailadressen sind auf synthetische `.test`-Domains beschränkt. Es erfolgt kein externer Mailversand.
 - Videos werden nicht öffentlich geschaltet. Upload-SAS ist kurzlebig und gilt nur für den temporären Blob. Der externe Player-Link ist ein kurzlebiges Bearer-Geheimnis; teilen Sie ihn nur mit dem vorgesehenen Empfänger.
-- Einmalig bedeutet: Nach erfolgreicher OTP-Prüfung kann der Freigabelink kein zweites Mal eingelöst werden. Die dadurch erteilte Wiedergabesitzung und ihr externer Streaming-Link funktionieren höchstens fünf Minuten und bis Widerruf/Ablauf. Ein externer Player kann die Video-URL samt Ticket kurzzeitig wiederverwenden.
+- Einmalig bedeutet: Nach erfolgreicher OTP-Prüfung kann der Freigabelink kein zweites Mal eingelöst werden. Die dadurch erteilte Empfängersitzung läuft standardmäßig nach 60 Minuten ab. Streaming-SAS-Links laufen standardmäßig nach 15 Minuten oder mit dem Freigabeablauf ab. Nach Widerruf kann ein bereits ausgestellter Link bis zum SAS-Ablauf weiter funktionieren.
+- Konfiguration: Storage__Sas__UploadLifetimeMinutes (30), Storage__Sas__UploadMaximumLifetimeMinutes (120), Storage__Sas__PlaybackLifetimeMinutes (15), Storage__Sas__DownloadLifetimeMinutes (15), Storage__Sas__RequireHttps (Produktion: true), Storage__Cleanup__ExpiredUploadRetentionHours (24), Uploads__MaxActiveSessionsPerUser (5). Lokales Compose setzt HTTPS für Azurite auf false. Azure Table/Blob benötigt derzeit Storage-Key-Zugriff; Managed Identity/User Delegation SAS ist noch offen.
 - Zugangsdaten, OTPs, SAS-URLs und Freigabe-Token dürfen nicht protokolliert oder in Screenshots geteilt werden. SQLite, Data-Protection-Schlüssel, HMAC-Key und lokale Medienvolumes sind vertraulich und müssen gemeinsam gesichert werden.
 - Vor öffentlichem Betrieb sind HTTPS/Reverse-Proxy, Produktiv-Mail, Azure-Berechtigungen, Backup/Restore, Monitoring, Datenschutzhinweise und unabhängige Sicherheitsprüfung zu konfigurieren.
 
@@ -52,4 +54,18 @@ Die MP4-Grenzen, Uploadgröße (Standard 2 GiB), Benutzerquote (10 GiB) und para
 - [Anforderungen](doc/anforderungen.md) · [GUI und Screens](doc/gui.md) · [Architekturüberblick](doc/architektur.md) · [Architekturentscheidungen](doc/adr.md)
 - [Abnahme-/Umsetzungsübersicht](doc/abnahme.md) · [Upload/Mobil/PWA-Roadmap](doc/upload-mobil-pwa.md) · [Änderungsprotokoll](CHANGELOG.md)
 - [Sicherheitsgrenzen](SECURITY.md) · [Mitwirken](CONTRIBUTING.md) · [Roadmap](ROADMAP.md)
-- [ADR 007–010](doc/adr/)
+- [ADR 007–011](doc/adr/)
+
+## Netzwerk- und Performanceanalyse
+
+Der lokale Netzwerkmetadaten-Analyzer liegt unter [PcapToLLM](PcapToLLM/README.md). Neue Ausgaben priorisieren HTTP-Status, TCP-Fenster und Durchsatzaggregate und kürzen Einzelereignisse adaptiv. Profile sind unter `PcapToLLM/config/profiles` dokumentiert.
+
+- [Performancebericht](docs/PERFORMANCE.md) · [Netzwerkanalyse](docs/NETWORK_ANALYSIS.md) · [Uploadarchitektur](docs/UPLOAD_ARCHITECTURE.md)
+- [Rate Limits, 429-Wiederholung und Uploadstatus](docs/RATE_LIMITING.md) · [Architekturergänzung](docs/ARCHITECTURE.md) · [Betriebsanforderungen](docs/REQUIREMENTS.md)
+- [Streamingarchitektur](docs/STREAMING_ARCHITECTURE.md) · [Telemetrie](docs/TELEMETRY.md) · [SAS-Sicherheit](docs/SAS_SECURITY.md)
+- [Storagearchitektur](docs/STORAGE_ARCHITECTURE.md) · [Datenmodell](docs/DATA_MODEL.md) · [Versionierung](docs/VIDEO_VERSIONING.md) · [Migration](docs/MIGRATION.md)
+- [SAS-Umsetzungsbericht](docs/SAS_SECURITY_IMPLEMENTATION_REPORT.md) · [Finalisierungstestbericht](docs/STORAGE_FINALIZATION_TEST_REPORT.md)
+- [Benchmarkwerkzeuge](tools/benchmarks/README.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [ADRs](docs/ADR/README.md)
+- [Drei Abnahmeszenarien](docs/ACCEPTANCE_SCENARIOS.md)
+- [Implementierungsbericht](IMPLEMENTATION_REPORT.md) · [Performancebericht](PERFORMANCE_REPORT.md) · [Testbericht](TEST_REPORT.md)
+- [HTTP-429-Optimierungsbericht](docs/HTTP_429_OPTIMIZATION_REPORT.md)

@@ -1,5 +1,43 @@
 # Changelog
 
+## Unveröffentlicht — sichere SAS-Uploads und unveränderliche Videoversionen
+
+- Upload-SAS ist blobgebunden auf serverseitigen Stagingpfad begrenzt; Lebensdauer 30 Minuten, Verlängerung höchstens 120 Minuten ab Sitzungsstart.
+- HTTPS-Signaturprotokoll für Produktivbetrieb, getrennte Read-only-Streaming- und Download-SAS, Download-Disposition und keine SAS-URLs in Anwendung-/Blob-SDK-Logs.
+- Uploadsession um SAS-Ablauf, Transfer-/Prüfzeiten, Quell-/Ziel-ETag, Istgröße, VideoVersions-ID, FailureReasonCode, CopyOperationId und finalen Pfad erweitert.
+- FINALIZING persistiert; Storagekopie bleibt direkt innerhalb Storage mit Quell-IfMatch und Ziel-IfNoneMatch. Serverseitige Videoübertragung bleibt aus.
+- Temporäre Daten nach Ablauf letzter SAS und Retention bereinigen; wiederkehrender, begrenzter Sweep erfasst auch alte Stagingblobs ohne Tabellenzeile. Finale Videos werden nie bereinigt.
+- SAS-Scope-Unit-Tests und Entity-Roundtrip ergänzt; keine Docker-/Azurite-/1-GiB-Messung, da lokale Docker Engine nicht erreichbar war.
+- Bestandscontainerdefaults und Volumes nicht geändert. Containerwechsel erfordert separate Migration.
+
+## Unveröffentlicht — HTTP 429 und Uploadstatus
+
+- 30-Request-Gemeinschaftslimit für Uploadstart, Fortschritt, Status, Finalisierung und Abbruch durch konfigurierbare Endpunkt-Policies mit globalem Schutz ersetzt.
+- Uploadinitialisierung und SAS-Ausstellung getrennt; authentifizierte Limits partitionieren nach Identity-Benutzer-ID, Login-/OTP- und andere anonyme Policies nach Client-IP.
+- Browserfortschritt auf 3-Sekunden-Aggregation, höchstens eine laufende Meldung pro Upload und sofortige lokale GUI-Aktualisierung umgestellt.
+- Starres Status-`setInterval` beseitigt; sequenzielles adaptives Polling pausiert in Hintergrundtabs und stoppt auf Endstatus.
+- `Retry-After`, HTTP-Datum, begrenztes exponentielles Backoff und Jitter ergänzt; Finalisierung bleibt idempotent und ein Portal-429 startet keinen Datei-Upload neu.
+- Persistente Verifizierungsstartzeit und Wiederaufnahme abgelaufener ETag-Claims ergänzt; Statusabfragen greifen nicht auf Blob Storage zu.
+- Rate-Limit- und Uploadverifizierungslogs strukturiert erweitert; Policy- und Betriebsdokumentation sowie Tests aktualisiert.
+- Historische 429-Herkunft nicht abschließend bestätigt; gemeinsame ASP.NET-Policy passt zum beobachteten Anfragevolumen, aber Originalantwortheader fehlen. Kein neuer 1-GiB-/PCAP-Referenzlauf.
+
+## Unveröffentlicht — Netzwerk- und Performance-Optimierung
+
+- PcapToLLM erhält priorisierte HTTP-/Durchsatz-/TCP-Fensteraggregate, richtungsgebundene Dienstanalyse, Azure-Blob-Klassifikation, Profile und Mehrmitschnittvergleich.
+- Uploadkonfiguration liefert Parallelität, Blockgröße, Retry/Timeout und Statusintervall an den Browser; Fortschritt ist gedrosselt und ausdrücklich clientgemeldet.
+- Uploadabschluss prüft Storage-Eigenschaften und MP4-Brand und ist anhand Upload-ID idempotent.
+- Lokale, loopbackbeschränkte REST-Benchmarkskripte und Mess-/SAS-Grenzen dokumentiert.
+- Keine Docker-Lastmessung mangels erreichbarer Docker Engine; keine produktiven Cloudtests.
+
+## Unveröffentlicht — Direkter Upload-/Playback-Monitor
+
+- Upload-Sitzungen in Azure Table Storage mit ETag-Updates, Statusabfrage und Bereinigung; Browser-Retry/Backoff und SAS-Erneuerung.
+- Finalisierung per begrenztem serverseitigem Blocktransfer mit Source-ETag-Bedingung statt vollständigem Video-Download durch Portal.
+- Direkter HTML5- und externer Streaming-Link per Read-SAS, Heartbeat und konfigurierte SAS-Erneuerung; Download-Bytes bleiben ausdrücklich unbekannt.
+- Playback-Sitzungen, zusammengeführte Zeitbereiche, Messquellen und Freigabeübersicht ergänzt; Retention für Sitzungsdaten konfigurierbar.
+- Dokumentiert: SAS-Restlaufzeit nach Widerruf, keine SHA-256-Berechnung, Azure Managed Identity und Storage Diagnostics noch offen.
+- Azurite auf 3.38.0 aktualisiert, damit serverseitiges blockweises Kopieren großer Videos lokal unterstützt wird.
+
 ## 0.1.0 — 2026-12-11
 
 - Start der freigegebenen Umsetzung als ASP.NET Core 10 LTS Razor-Anwendung mit Identity, Rollen, SQLite und persistenter Data Protection.
