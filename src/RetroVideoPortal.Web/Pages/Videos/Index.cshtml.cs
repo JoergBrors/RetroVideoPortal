@@ -2,16 +2,30 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using RetroVideoPortal.Core;
+using RetroVideoPortal.Infrastructure.Storage;
 
 namespace RetroVideoPortal.Web.Pages.Videos;
 
-public sealed class IndexModel(IPortalStore store) : PageModel
+public sealed class IndexModel(IPortalStore store, BlobVideoStorage blobs) : PageModel
 {
     public IReadOnlyList<VideoVersion> Videos { get; private set; } = [];
     public async Task OnGetAsync() => Videos = await store.ListVideosAsync(User.FindFirstValue(ClaimTypes.NameIdentifier)!, includeArchived: true);
     public async Task<IActionResult> OnPostArchiveAsync(string videoId)
     {
         await store.SetVideoArchivedAsync(User.FindFirstValue(ClaimTypes.NameIdentifier)!, videoId, true);
+        return RedirectToPage();
+    }
+    public async Task<IActionResult> OnPostDeleteAsync(string videoId, CancellationToken ct)
+    {
+        var owner = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+        var video = await store.GetVideoAsync(owner, videoId, ct);
+        if (video is null) return NotFound();
+        foreach (var share in await store.ListSharesAsync(owner, ct))
+            if (share.VideoVersionId == videoId && !share.Revoked)
+                await store.RevokeShareAsync(share.Id, ct);
+        await blobs.DeleteAsync(blobs.VideoContainerName, video.BlobName, ct);
+        await store.DeleteVideoAsync(owner, videoId, ct);
+        TempData["VideoMessage"] = "Video und zugehörige aktive Freigaben wurden gelöscht.";
         return RedirectToPage();
     }
     public string Size(long bytes) => bytes >= 1024L * 1024 * 1024 ? $"{bytes / (1024d * 1024 * 1024):0.##} GiB" : $"{bytes / (1024d * 1024):0.##} MiB";

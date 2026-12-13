@@ -257,6 +257,7 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
 
     public BlobClient GetVideoClient(string blobName) => VideoBlob(blobName);
     public string TemporaryContainerName => _temporaryContainer;
+    public string VideoContainerName => _videoContainer;
 
     private Uri ToBrowserUri(Uri signed)
     {

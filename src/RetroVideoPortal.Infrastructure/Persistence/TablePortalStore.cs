@@ -116,6 +116,12 @@ public sealed class TablePortalStore(TableServiceClient service) : IPortalStore
         return video;
     }
 
+    public async Task DeleteVideoAsync(string ownerId, string videoId, CancellationToken ct = default)
+    {
+        try { await _videos.DeleteEntityAsync(ownerId, videoId, cancellationToken: ct); }
+        catch (RequestFailedException e) when (e.Status == 404) { }
+    }
+
     public async Task SetVideoArchivedAsync(string ownerId, string videoId, bool archived, CancellationToken ct = default)
     {
         var entity = (await _videos.GetEntityAsync<VideoEntity>(ownerId, videoId, cancellationToken: ct)).Value;

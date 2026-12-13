@@ -266,4 +266,23 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
         if (!await store.UpdateUploadSessionAsync(session, session with { Status = UploadStatus.Cancelled }, ct))
             throw new InvalidOperationException("Die Upload-Sitzung wurde parallel geändert.");
     }
+
+    public async Task<int> ClearTemporaryCacheAsync(string ownerId, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var sessions = await store.ListUploadSessionsAsync(ownerId, ct);
+        var deleted = 0;
+        foreach (var session in sessions)
+        {
+            if (session.Status is UploadStatus.Verifying or UploadStatus.Finalizing or UploadStatus.Validating) continue;
+            if (session.SasExpiresUtc is { } sasExpiry && sasExpiry > now) continue;
+            var terminal = session.Status is UploadStatus.Completed or UploadStatus.Finalized or UploadStatus.Cancelled or UploadStatus.Expired or UploadStatus.Failed;
+            if (!terminal && session.ExpiresUtc > now) continue;
+            if (!terminal && !await store.UpdateUploadSessionAsync(session, session with
+                { Status = UploadStatus.Expired, FailureReasonCode = "SESSION_EXPIRED" }, ct)) continue;
+            await blobs.DeleteAsync(blobs.TemporaryContainerName, session.TempBlobName, ct);
+            deleted++;
+        }
+        return deleted;
+    }
 }

@@ -39,4 +39,13 @@
     <p id="uploadError" class="bad" role="alert"></p>
     <p id="uploadDone" hidden class="ok">Die Version wurde gespeichert. <a asp-page="/Videos/Index">Videobibliothek öffnen</a></p>
 </form>
+@if (TempData["UploadCacheMessage"] is string cacheMessage) { <p class="ok" role="status">@cacheMessage</p> }
+<section class="box">
+    <h2>Upload-Cache</h2>
+    <p>Leert temporäre Uploaddateien von abgeschlossenen, abgebrochenen oder abgelaufenen Sitzungen. Videos in der Bibliothek bleiben erhalten. Noch gültige Uploadberechtigungen werden aus Sicherheitsgründen abgewartet.</p>
+    <form method="post" asp-page-handler="ClearCache" onsubmit="return confirm('Abgeschlossene und abgelaufene temporäre Uploaddateien löschen?');">
+        @Html.AntiForgeryToken()
+        <button type="submit">Upload-Cache leeren</button>
+    </form>
+</section>
 @section Scripts { <script src="~/js/upload.js" asp-append-version="true"></script> }
