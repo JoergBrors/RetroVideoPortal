@@ -6,6 +6,7 @@ using Azure.Storage.Sas;
 using Microsoft.Extensions.Logging;
 using Azure.Storage.Blobs.Specialized;
 using RetroVideoPortal.Core;
+using RetroVideoPortal.Infrastructure.Security;
 using System.Diagnostics;
 
 namespace RetroVideoPortal.Infrastructure.Storage;
@@ -25,11 +26,15 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
     private readonly int _playbackSasMinutes = Math.Clamp(configuration.GetValue("Storage:Sas:PlaybackLifetimeMinutes", configuration.GetValue("Playback:SasMinutes", 15)), 1, 120);
     private readonly int _downloadSasMinutes = Math.Clamp(configuration.GetValue("Storage:Sas:DownloadLifetimeMinutes", 15), 1, 120);
     private readonly bool _requireHttps = configuration.GetValue("Storage:Sas:RequireHttps", true);
+    private readonly bool _useEntra = string.Equals(configuration["Storage:AuthMode"], "Entra", StringComparison.OrdinalIgnoreCase);
 
     public async Task InitializeAsync(CancellationToken ct = default)
     {
         await service.GetBlobContainerClient(_temporaryContainer).CreateIfNotExistsAsync(PublicAccessType.None, cancellationToken: ct);
         await service.GetBlobContainerClient(_videoContainer).CreateIfNotExistsAsync(PublicAccessType.None, cancellationToken: ct);
+        // Entra data-plane identities should not need storage-account management
+        // permissions merely to start the portal. Configure CORS once in the Azure portal.
+        if (_useEntra) return;
         var properties = (await service.GetPropertiesAsync(cancellationToken: ct)).Value;
         var origin = configuration["Portal:PublicOrigin"] ?? "http://localhost:8080";
         // The portal is commonly opened as either localhost or 127.0.0.1 on a
@@ -54,15 +59,16 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
         await service.SetPropertiesAsync(properties, cancellationToken: ct);
     }
 
-    public Uri CreateWriteSas(string tempBlobName, DateTimeOffset now, DateTimeOffset sessionCreatedUtc, out DateTimeOffset expiresUtc)
+    public async Task<Uri> CreateWriteSasAsync(string tempBlobName, DateTimeOffset now, DateTimeOffset sessionCreatedUtc, Action<DateTimeOffset> setExpiry, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(tempBlobName) || tempBlobName.StartsWith('/') || tempBlobName.Contains("..", StringComparison.Ordinal))
             throw new InvalidOperationException("Der Uploadpfad ist ungültig.");
         // StartsOn is backdated one minute for storage clock skew, so subtract
         // that minute from se to keep the effective lifetime within the limits.
         var maximumExpiresUtc = sessionCreatedUtc.AddMinutes(_uploadMaximumLifetimeMinutes - 1);
-        expiresUtc = new[] { now.AddMinutes(_uploadSasMinutes - 1), maximumExpiresUtc }.Min();
+        var expiresUtc = new[] { now.AddMinutes(_uploadSasMinutes - 1), maximumExpiresUtc }.Min();
         if (expiresUtc <= now) throw new InvalidOperationException("Die maximale Upload-SAS-Lebensdauer ist erreicht.");
+        setExpiry(expiresUtc);
         var client = TempBlob(tempBlobName);
         var sas = new BlobSasBuilder
         {
@@ -75,22 +81,22 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
         };
         // Put Block and Put Block List require Write; Create allows creating this blob.
         sas.SetPermissions(BlobSasPermissions.Create | BlobSasPermissions.Write);
-        var signed = client.GenerateSasUri(sas);
-        return ToBrowserUri(signed);
+        return ToBrowserUri(await GenerateSasUriAsync(client, sas, ct));
     }
 
-    public Uri CreateReadSas(string videoBlobName, DateTimeOffset shareExpiresUtc, out DateTimeOffset expiresUtc)
-        => CreateReadSas(videoBlobName, shareExpiresUtc, download: false, out expiresUtc);
+    public Task<Uri> CreateReadSasAsync(string videoBlobName, DateTimeOffset shareExpiresUtc, Action<DateTimeOffset> setExpiry, CancellationToken ct = default)
+        => CreateReadSasAsync(videoBlobName, shareExpiresUtc, download: false, setExpiry, ct);
 
-    public Uri CreateDownloadSas(string videoBlobName, DateTimeOffset shareExpiresUtc, out DateTimeOffset expiresUtc)
-        => CreateReadSas(videoBlobName, shareExpiresUtc, download: true, out expiresUtc);
+    public Task<Uri> CreateDownloadSasAsync(string videoBlobName, DateTimeOffset shareExpiresUtc, Action<DateTimeOffset> setExpiry, CancellationToken ct = default)
+        => CreateReadSasAsync(videoBlobName, shareExpiresUtc, download: true, setExpiry, ct);
 
-    private Uri CreateReadSas(string videoBlobName, DateTimeOffset shareExpiresUtc, bool download, out DateTimeOffset expiresUtc)
+    private async Task<Uri> CreateReadSasAsync(string videoBlobName, DateTimeOffset shareExpiresUtc, bool download, Action<DateTimeOffset> setExpiry, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
         var requestedLifetime = download ? _downloadSasMinutes : _playbackSasMinutes;
-        expiresUtc = new[] { now.AddMinutes(requestedLifetime - 1), shareExpiresUtc }.Min();
+        var expiresUtc = new[] { now.AddMinutes(requestedLifetime - 1), shareExpiresUtc }.Min();
         if (expiresUtc <= now) throw new InvalidOperationException("Die Freigabe ist abgelaufen.");
+        setExpiry(expiresUtc);
         var sas = new BlobSasBuilder
         {
             BlobContainerName = _videoContainer,
@@ -102,7 +108,7 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
             ContentDisposition = download ? "attachment" : null
         };
         sas.SetPermissions(BlobSasPermissions.Read);
-        return ToBrowserUri(VideoBlob(videoBlobName).GenerateSasUri(sas));
+        return ToBrowserUri(await GenerateSasUriAsync(VideoBlob(videoBlobName), sas, ct));
     }
 
     public async Task<IReadOnlyList<string>> ListUncommittedBlockIdsAsync(string tempBlobName, CancellationToken ct = default)
@@ -179,7 +185,7 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
             Protocol = _requireHttps ? SasProtocol.Https : SasProtocol.HttpsAndHttp
         };
         readSas.SetPermissions(BlobSasPermissions.Read);
-        var sourceUri = source.GenerateSasUri(readSas);
+        var sourceUri = await GenerateSasUriAsync(source, readSas, ct);
         // Azurite's whole-blob Copy Blob path works reliably for small objects;
         // use it below the known emulator copy-size boundary. Both paths remain
         // storage-to-storage and keep video bytes out of the web process.
@@ -258,6 +264,16 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
     public BlobClient GetVideoClient(string blobName) => VideoBlob(blobName);
     public string TemporaryContainerName => _temporaryContainer;
     public string VideoContainerName => _videoContainer;
+
+    private async Task<Uri> GenerateSasUriAsync(Azure.Storage.Blobs.Specialized.BlobBaseClient blob, BlobSasBuilder builder, CancellationToken ct)
+    {
+        if (!_useEntra) return blob.GenerateSasUri(builder);
+        var now = DateTimeOffset.UtcNow;
+        var startsOn = builder.StartsOn;
+        var keyExpiry = builder.ExpiresOn;
+        var key = (await service.GetUserDelegationKeyAsync(startsOn, keyExpiry, ct)).Value;
+        return blob.GenerateUserDelegationSasUri(builder, key);
+    }
 
     private Uri ToBrowserUri(Uri signed)
     {

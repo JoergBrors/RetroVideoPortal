@@ -40,15 +40,24 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
         }
         else
         {
+            // Drop old temporary blobs whose upload SAS has expired before measuring
+            // the user's quota, so deleted/failed uploads do not reserve space forever.
+            await ClearTemporaryCacheAsync(ownerId, ct);
             var videos = await store.ListVideosAsync(ownerId, includeArchived: true, ct);
-            var activeSessions = (await store.ListUploadSessionsAsync(ownerId, ct))
+            var sessions = await store.ListUploadSessionsAsync(ownerId, ct);
+            var now = DateTimeOffset.UtcNow;
+            var activeSessions = sessions
                 .Where(x => x.ExpiresUtc > DateTimeOffset.UtcNow && x.Status is not (UploadStatus.Completed or UploadStatus.Finalized or UploadStatus.Cancelled or UploadStatus.Expired))
                 .ToArray();
             if (activeSessions.Length >= _maxActiveSessions)
                 throw new InvalidDataException("Das Limit für gleichzeitig aktive Upload-Sitzungen wurde erreicht.");
-            var active = activeSessions.Sum(x => x.SizeBytes);
-            if (videos.Sum(x => x.SizeBytes) + active + request.SizeBytes > _ownerQuota)
-                throw new InvalidDataException("Das konfigurierte Speicherlimit für diesen Benutzer würde überschritten.");
+            var reserved = sessions.Where(x => x.Status is not (UploadStatus.Completed or UploadStatus.Finalized) &&
+                    (x.Status is UploadStatus.Created or UploadStatus.Authorized or UploadStatus.Uploading or UploadStatus.TransferCompleted or UploadStatus.Verifying or UploadStatus.Finalizing or UploadStatus.Uploaded or UploadStatus.Validating ||
+                     x.SasExpiresUtc > now))
+                .Sum(x => x.SizeBytes);
+            var videoBytes = videos.Sum(x => x.SizeBytes);
+            if (videoBytes + reserved + request.SizeBytes > _ownerQuota)
+                throw new InvalidDataException($"Das konfigurierte Speicherlimit für diesen Benutzer würde überschritten. Belegt: Videos {FormatQuota(videoBytes)}, nicht abgeschlossene Uploads {FormatQuota(reserved)}; ausgewählt {FormatQuota(request.SizeBytes)}; Kontingent {_ownerQuota / (1024d * 1024 * 1024):0.##} GiB. Unvollständige Uploads können Sie unten über „Upload-Cache leeren“ abbrechen und entfernen.");
             var id = Guid.NewGuid().ToString("N");
             session = new UploadSessionRecord(id, ownerId, id + "/source.mp4", fileName, title,
                 request.Description?.Trim() ?? "", request.SizeBytes, DateTimeOffset.UtcNow,
@@ -75,7 +84,8 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
         if (session.ExpiresUtc <= DateTimeOffset.UtcNow || session.Status != UploadStatus.Uploading)
             throw new InvalidOperationException("Für diese Upload-Sitzung kann keine Upload-SAS ausgestellt werden.");
         var now = DateTimeOffset.UtcNow;
-        var sas = blobs.CreateWriteSas(session.TempBlobName, now, session.CreatedUtc, out var expires);
+        var expires = DateTimeOffset.MinValue;
+        var sas = await blobs.CreateWriteSasAsync(session.TempBlobName, now, session.CreatedUtc, value => expires = value, ct);
         var uploaded = await blobs.ListUncommittedBlockIdsAsync(session.TempBlobName, ct);
         if (!await store.UpdateUploadSessionAsync(session, session with { SasExpiresUtc = expires }, ct))
             throw new InvalidOperationException("Die Upload-Sitzung wurde parallel geändert. Bitte SAS erneut anfordern.");
@@ -267,7 +277,7 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
             throw new InvalidOperationException("Die Upload-Sitzung wurde parallel geändert.");
     }
 
-    public async Task<int> ClearTemporaryCacheAsync(string ownerId, CancellationToken ct)
+    public async Task<int> ClearTemporaryCacheAsync(string ownerId, CancellationToken ct, bool cancelIncomplete = false)
     {
         var now = DateTimeOffset.UtcNow;
         var sessions = await store.ListUploadSessionsAsync(ownerId, ct);
@@ -275,14 +285,18 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
         foreach (var session in sessions)
         {
             if (session.Status is UploadStatus.Verifying or UploadStatus.Finalizing or UploadStatus.Validating) continue;
-            if (session.SasExpiresUtc is { } sasExpiry && sasExpiry > now) continue;
+            if (!cancelIncomplete && session.SasExpiresUtc is { } sasExpiry && sasExpiry > now) continue;
             var terminal = session.Status is UploadStatus.Completed or UploadStatus.Finalized or UploadStatus.Cancelled or UploadStatus.Expired or UploadStatus.Failed;
-            if (!terminal && session.ExpiresUtc > now) continue;
+            if (!terminal && !cancelIncomplete && session.ExpiresUtc > now) continue;
             if (!terminal && !await store.UpdateUploadSessionAsync(session, session with
-                { Status = UploadStatus.Expired, FailureReasonCode = "SESSION_EXPIRED" }, ct)) continue;
+                { Status = cancelIncomplete ? UploadStatus.Cancelled : UploadStatus.Expired,
+                    FailureReasonCode = cancelIncomplete ? "USER_CLEARED_CACHE" : "SESSION_EXPIRED" }, ct)) continue;
             await blobs.DeleteAsync(blobs.TemporaryContainerName, session.TempBlobName, ct);
             deleted++;
         }
         return deleted;
     }
+
+    private static string FormatQuota(long bytes) => bytes >= 1024L * 1024 * 1024
+        ? $"{bytes / (1024d * 1024 * 1024):0.##} GiB" : $"{bytes / (1024d * 1024):0.##} MiB";
 }

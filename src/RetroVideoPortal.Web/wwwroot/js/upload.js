@@ -510,6 +510,13 @@
         }
     }
     $('startButton').addEventListener('click', runUpload);
+    $('clearUploadCacheForm')?.addEventListener('submit', () => {
+        cancelled = true; paused = true;
+        for (const xhr of active.keys()) xhr.abort();
+        pollingController?.abort();
+        sessionStorage.removeItem('rvp-upload-id');
+        sessionStorage.removeItem('rvp-upload-success');
+    });
     $('pauseButton').addEventListener('click', () => { paused = true; for (const xhr of active.keys()) xhr.abort(); setStatus('Upload wird pausiert …'); });
     $('resumeButton').addEventListener('click', runUpload);
     $('cancelButton').addEventListener('click', async () => {

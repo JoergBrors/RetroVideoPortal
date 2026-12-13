@@ -12,6 +12,8 @@
 - Blobcontainer sind privat. Uploads verwenden befristete SAS-Rechte für temporäre Blobs; der Server prüft Dateigröße, MP4-Brand und SHA-256 vor der Übernahme.
 - Upload-SAS ist blobgebunden, Create/Write-only und auf höchstens 120 Minuten ab Sitzungsstart begrenzt; alte SAS können bis Ablauf weiterhin Stagingdaten schreiben. Der Cleanup wartet mit zusätzlicher Retention und löscht keine finalen Versionen.
 - Finale Videoversionen liegen in einem getrennten privaten Container. Wiedergabe- und Download-SAS sind getrennt und Read-only. Produktive SAS verlangen HTTPS; Compose-Azurite verwendet HTTP nur lokal.
+- Azure kann Entra Managed Identity oder zertifikatsbasierte Entra-App-Anmeldung verwenden. Der Private-Key bleibt Data-Protection-geschützt im Datenvolume; sein verschlüsselter PFX-Download wird einmalig angeboten. Sichern Sie das Datenvolume einschließlich Data-Protection-Schlüsseln.
+- Entra-Storage-SAS sind User Delegation SAS. Admins können alle Delegation Keys widerrufen und beide Account Keys rotieren; dazu braucht die Azure-Identität die expliziten Storage-Managementaktionen. Eine Schlüsselrotation kann externe Anwendungen mit Account Keys unterbrechen.
 - ASP.NET-Core-Rate-Limits sind global und per Zweck aktiv. Login, OTP, Mail, SAS, Uploadstatus/Fortschritt/Finalisierung und Wiedergabetelemetrie haben getrennte Limits; das Masterflag kann nicht deaktiviert werden. Login-Lockout und OTP-Versuchszähler bleiben zusätzlich wirksam.
 - Abspielzugriff verwendet geschützte kurzlebige Tickets und einen Portal-Proxy mit Range-Unterstützung. Jede neue Anfrage prüft den Widerruf erneut.
 - `.test`-Adressen und Mailpit verhindern Versand an echte Empfänger. Zugangsdaten, OTPs, Tokens und SAS-URLs gehören nicht in Logs oder Versionskontrolle.

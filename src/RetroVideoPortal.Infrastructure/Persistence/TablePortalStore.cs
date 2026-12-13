@@ -163,6 +163,14 @@ public sealed class TablePortalStore(TableServiceClient service) : IPortalStore
         await _shares.UpdateEntityAsync(entity, entity.ETag, TableUpdateMode.Replace, ct);
     }
 
+    public async Task DeleteShareAsync(string shareId, CancellationToken ct = default)
+    {
+        await foreach (var e in _shares.QueryAsync<TableEntity>(x => x.PartitionKey == shareId, cancellationToken: ct))
+            await _shares.DeleteEntityAsync(e.PartitionKey, e.RowKey, e.ETag, ct);
+        await foreach (var e in _playbacks.QueryAsync<PlaybackSessionEntity>(x => x.PartitionKey == shareId, cancellationToken: ct))
+            await _playbacks.DeleteEntityAsync(e.PartitionKey, e.RowKey, e.ETag, ct);
+    }
+
     public async Task<bool> TryConsumeOneTimeLinkAsync(string shareId, DateTimeOffset consumedUtc, CancellationToken ct = default)
     {
         try

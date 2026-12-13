@@ -21,10 +21,10 @@ public sealed class IndexModel(IConfiguration configuration, UploadCoordinator u
     {
         var owner = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (owner is null) return Challenge();
-        var count = await uploads.ClearTemporaryCacheAsync(owner, ct);
+        var count = await uploads.ClearTemporaryCacheAsync(owner, ct, cancelIncomplete: true);
         TempData["UploadCacheMessage"] = count == 0
-            ? "Keine abgelaufenen oder abgeschlossenen Uploadreste zum Leeren gefunden. Uploads mit noch gültiger SAS-Berechtigung bleiben geschützt."
-            : $"{count} temporäre Uploaddatei(en) gelöscht. Uploads mit noch gültiger SAS-Berechtigung bleiben geschützt.";
+            ? "Keine löschbaren temporären Uploadreste gefunden. Uploads, deren serverseitige Prüfung läuft, bleiben geschützt."
+            : $"{count} temporäre Uploaddatei(en) gelöscht und unvollständige Uploads abgebrochen. Uploads, deren serverseitige Prüfung läuft, bleiben geschützt.";
         return RedirectToPage();
     }
 }

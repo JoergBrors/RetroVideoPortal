@@ -33,6 +33,7 @@
                     <form method="post" asp-page-handler="SimulateDelivery"><input type="hidden" name="shareId" value="@share.ShareId" /><button type="submit">Zustellung simulieren</button></form>
                 }
             }
+            <form method="post" asp-page-handler="Delete" onsubmit="return confirm('Freigabe dauerhaft löschen? Zugehörige Player-Messdaten werden ebenfalls entfernt.');"><input type="hidden" name="shareId" value="@share.ShareId" /><button type="submit" class="danger">Löschen</button></form>
         </td></tr>
 }
 </tbody></table></div></section>

@@ -21,7 +21,8 @@ public sealed class PlaybackSessionService(IPortalStore store, BlobVideoStorage 
             new[] { now.AddMinutes(_sessionLifetimeMinutes), share.ExpiresUtc }.Min(), null, null, null,
             0, 0, 0, 0, [], [], 1, 0, MeasurementSource.ServerVerified, null);
         await store.AddPlaybackSessionAsync(session, ct);
-        var sasUri = blobs.CreateReadSas(video.BlobName, share.ExpiresUtc, out var expiresUtc);
+        var expiresUtc = DateTimeOffset.MinValue;
+        var sasUri = await blobs.CreateReadSasAsync(video.BlobName, share.ExpiresUtc, value => expiresUtc = value, ct);
         return (session, sasUri, expiresUtc);
     }
 
@@ -96,7 +97,8 @@ public sealed class PlaybackSessionService(IPortalStore store, BlobVideoStorage 
             throw new InvalidOperationException("Die Freigabe oder Wiedergabesitzung ist nicht mehr aktiv.");
         var video = await store.GetVideoAsync(share.OwnerId, share.VideoVersionId, ct);
         if (video is null) throw new KeyNotFoundException("Die freigegebene Videoversion wurde nicht gefunden.");
-        var sasUri = blobs.CreateReadSas(video.BlobName, share.ExpiresUtc, out var expiry);
+        var expiry = DateTimeOffset.MinValue;
+        var sasUri = await blobs.CreateReadSasAsync(video.BlobName, share.ExpiresUtc, value => expiry = value, ct);
         return (sasUri, expiry);
     }
 

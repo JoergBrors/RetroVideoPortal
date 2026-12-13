@@ -5,10 +5,16 @@
 }
 <h1>Benutzerverwaltung</h1>
 <p>Verwalten Sie Konten und Rollen. Uploader-Kennwörter werden einmalig angezeigt und müssen beim ersten Login geändert werden.</p>
+<nav class="menu" aria-label="Adminbereiche">
+    <a asp-page="/Admin/Index" asp-route-section="users">Benutzerpflege</a>
+    <a asp-page="/Admin/Index" asp-route-section="settings">System- und Azure-Einstellungen</a>
+</nav>
 @if (!string.IsNullOrEmpty(Model.Notice))
 {
     <p class="notice" role="status">@Model.Notice</p>
 }
+@if (Request.Query["section"] != "settings")
+{
 @if (!string.IsNullOrEmpty(Model.TemporaryPassword))
 {
     <div class="box"><h2>Temporäres Kennwort – nur jetzt sichtbar</h2><p>Notieren und sicher an den Uploader übergeben. Nach dem Verlassen dieser Antwort wird es nicht erneut angezeigt.</p><p><code>@Model.TemporaryPassword</code></p></div>
@@ -38,4 +44,173 @@
     }
     </tbody></table></div>
 </section>
+}
+else
+{
+<section class="box">
+    <h2>Azure Storage-Identität und Konto</h2>
+    <p>Eine echte Managed Identity ist an eine Azure-Ressource gebunden und verwendet keinen Zertifikats-Private-Key. Alternativ unterstützt das Portal eine Entra-App/einen Service Principal mit Zertifikat. Das Portal kann einen privaten PFX-Key erzeugen und geschützt speichern; die private PFX-Datei wird genau einmal heruntergeladen. Die öffentliche .cer-Datei wird separat zur Registrierung in Entra bereitgestellt.</p>
+    <p class="notice">Für Zertifikatsanmeldung benötigt die Entra-App das öffentliche Zertifikat. Reader auf der Subscription ist nur nötig, um Konten automatisch aufzulisten. Ohne Reader können Sie den Kontonamen und die Resource Group unten direkt eintragen; das Portal prüft den Blob- und Table-Zugriff anschließend mit der Identität. Dafür werden Storage Blob Data Contributor und Storage Table Data Contributor benötigt. Schlüsselrotation und SAS-Widerruf benötigen Microsoft.Storage/storageAccounts/revokeUserDelegationKeys/action sowie Microsoft.Storage/storageAccounts/regeneratekey/action. Für Browser-Uploads muss die Portal-Origin in der Blob-CORS-Konfiguration GET, HEAD, PUT und OPTIONS erlauben.</p>
+    <p>Eingerichtete Identität: <strong>@(string.IsNullOrEmpty(Model.AzureStatus.Mode) ? "Noch nicht eingerichtet" : Model.AzureStatus.Mode)</strong> · Aktiver Storage-Modus: <strong>@Model.StorageAuthMode</strong> · Zertifikat: <strong>@(string.IsNullOrEmpty(Model.AzureStatus.Thumbprint) ? "—" : Model.AzureStatus.Thumbprint)</strong> · Letzter Token-Test: <strong>@(Model.AzureStatus.LastTokenTestUtc?.ToString("u") ?? "noch nicht geprüft")</strong> · Storage-Konto: <strong>@(string.IsNullOrEmpty(Model.AzureStatus.AccountName) ? "nicht ausgewählt" : Model.AzureStatus.AccountName)</strong></p>
+    @if (Model.AzureErrors.Any())
+    {
+        <ul class="bad" role="alert">
+        @foreach (var error in Model.AzureErrors) { <li>@error</li> }
+        </ul>
+    }
+    <form method="post" asp-page-handler="GenerateAzureCertificate" asp-route-section="settings">
+        <h3>Entra-App mit Zertifikat</h3>
+        <div class="field-row">
+            <label>Tenant-ID<input name="Azure.TenantId" value="@Model.Azure.TenantId" required /></label>
+            <label>Client-ID / Application-ID<input name="Azure.ClientId" value="@Model.Azure.ClientId" required /></label>
+            <label>PFX-Kennwort (mind. 12 Zeichen)<input name="Azure.PfxPassword" type="password" minlength="12" autocomplete="new-password" required /></label>
+        </div>
+        <button type="submit">Zertifikat erzeugen</button>
+    </form>
+    @if (!string.IsNullOrEmpty(Model.AzureStatus.Thumbprint))
+    {
+        <p><a class="button" asp-page-handler="DownloadAzurePublicCertificate">Öffentliches Zertifikat (.cer) herunterladen</a></p>
+        @if (Model.AzureStatus.PrivateDownloadAvailable)
+        {
+        <form method="post" asp-page-handler="DownloadAzurePrivateCertificate" asp-route-section="settings" class="inline" onsubmit="return confirm('Der Private Key kann nur einmal heruntergeladen werden. Haben Sie das PFX-Kennwort sicher notiert?');"><button type="submit">Private Key (.pfx) einmalig herunterladen</button></form>
+        }
+    }
+    <form method="post" asp-page-handler="UseManagedIdentity" asp-route-section="settings">
+        <h3>Echte Managed Identity</h3>
+        <label>User-assigned Client-ID (leer für System-assigned)<input name="Azure.ClientId" value="@(Model.AzureStatus.Mode == "ManagedIdentity" ? Model.AzureStatus.ClientId : "")" /></label>
+        <button type="submit">Managed Identity verwenden</button>
+    </form>
+    <form method="post" asp-page-handler="TestAzureIdentity" asp-route-section="settings">
+        <h3>Token prüfen und Storage-Konten laden</h3>
+        <label>Subscription-ID<input name="Azure.SubscriptionId" value="@Model.Azure.SubscriptionId" required /></label>
+        <input type="hidden" name="Azure.TenantId" value="@Model.Azure.TenantId" />
+        <input type="hidden" name="Azure.ClientId" value="@Model.Azure.ClientId" />
+        <button type="submit">Token erstellen und Konten anzeigen</button>
+    </form>
+    @if (Model.StorageAccounts.Count > 0)
+    {
+        <h3>Storage-Konto auswählen</h3>
+        @foreach (var account in Model.StorageAccounts)
+        {
+            <form method="post" asp-page-handler="SelectAzureStorage" asp-route-section="settings" class="inline">
+                <input type="hidden" name="Azure.SubscriptionId" value="@Model.Azure.SubscriptionId" />
+                <input type="hidden" name="accountName" value="@account.Name" />
+                <input type="hidden" name="resourceGroup" value="@account.ResourceGroup" />
+                <button type="submit">@account.Name · @account.ResourceGroup auswählen</button>
+            </form>
+        }
+    }
+    @if (Model.AzureStatus.LastTokenTestUtc.HasValue && string.IsNullOrEmpty(Model.AzureStatus.AccountName))
+    {
+        <form method="post" asp-page-handler="SelectManualAzureStorage" asp-route-section="settings">
+            <h3>Storage-Konto manuell verbinden</h3>
+            <p>Wenn die automatische Liste wegen fehlender Subscription-Leserechte nicht verfügbar ist, tragen Sie die Angaben aus der Azure-Übersicht des Storage-Kontos ein. Die üblichen Blob- und Table-Adressen werden aus dem Kontonamen gebildet. Bei privaten Endpunkten oder Azure-kompatiblem Storage können Sie eigene HTTPS-Endpunkte angeben.</p>
+            <input type="hidden" name="Azure.SubscriptionId" value="@Model.AzureStatus.SubscriptionId" />
+            <div class="field-row">
+                <label>Storage-Kontoname<input name="Azure.AccountName" required minlength="3" maxlength="24" pattern="[a-z0-9]+" autocomplete="off" /></label>
+                <label>Resource Group<input name="Azure.ResourceGroup" required maxlength="90" autocomplete="off" /></label>
+                <label>Blob-Endpunkt (optional)<input name="Azure.BlobEndpoint" type="url" placeholder="https://konto.blob.core.windows.net/" /></label>
+                <label>Table-Endpunkt (optional)<input name="Azure.TableEndpoint" type="url" placeholder="https://konto.table.core.windows.net/" /></label>
+            </div>
+            <button type="submit">Zugriff prüfen und Storage verbinden</button>
+        </form>
+    }
+    @if (!string.IsNullOrEmpty(Model.AzureStatus.AccountName))
+    {
+        <form method="post" asp-page-handler="RevokeAzureSas" asp-route-section="settings" onsubmit="return confirm('Alle User Delegation Keys widerrufen und beide Account Keys rotieren? Dadurch werden SAS ungültig; externe Clients mit Account Keys müssen neue Zugangsdaten erhalten.');">
+            <button type="submit" class="danger">Alle SAS ungültig machen und beide Storage-Keys rotieren</button>
+        </form>
+    }
+</section>
+<section class="box">
+    <h2>System- und Azure-Parameter</h2>
+    <p>Die Einstellungen sind nach Aufgaben gruppiert. Größen werden in Byte, Zeitwerte in der angegebenen Einheit und Rate Limits als Vorgänge pro Zeitfenster angegeben. Nach dem Speichern startet der Dienst neu, damit alle Komponenten die neuen Werte übernehmen.</p>
+    <p class="notice">Kennwörter, Storage-Connection-Strings, Account Keys und private Schlüssel werden hier nicht angezeigt oder gespeichert. Verwenden Sie für Zugangsdaten den Azure-Assistenten bzw. geschützte Umgebungsvariablen.</p>
+    <form method="post" asp-page-handler="SaveConfiguration" asp-route-section="settings">
+        @Html.ValidationSummary(false, "", new { @class = "bad" })
+        <h3>Upload-Grenzen und Übertragung</h3>
+        <p>Maximale Dateigröße gilt pro Benutzer. Blockgröße und Parallelität beeinflussen Speicherbedarf und Netzwerkauslastung.</p>
+        <div class="field-row">
+            <label>Sitzungsdauer (Stunden)<input asp-for="Settings.Uploads.SessionHours" type="number" min="1" max="168" /></label>
+            <label>Aktive Uploads pro Benutzer<input asp-for="Settings.Uploads.MaxActiveSessionsPerUser" type="number" min="1" max="50" /></label>
+            <label>Speicherlimit pro Benutzer (Byte)<input asp-for="Settings.Uploads.MaxBytesPerUser" type="number" min="16" /></label>
+            <label>Blockgröße (Byte)<input asp-for="Settings.Uploads.BlockSizeBytes" type="number" min="1048576" max="67108864" /></label>
+            <label>Parallele Blöcke<input asp-for="Settings.Uploads.Parallelism" type="number" min="1" max="16" /></label>
+            <label>Wiederholungen<input asp-for="Settings.Uploads.MaxRetries" type="number" min="0" max="10" /></label>
+            <label>Wartezeit vor Wiederholung (ms)<input asp-for="Settings.Uploads.RetryBackoffMs" type="number" min="100" max="60000" /></label>
+            <label>Upload-Zeitlimit (ms)<input asp-for="Settings.Uploads.UploadTimeoutMs" type="number" min="1000" max="600000" /></label>
+            <label>Fortschrittsintervall (ms)<input asp-for="Settings.Uploads.ProgressIntervalMs" type="number" min="250" max="60000" /></label>
+        </div>
+        <h3>Storage und Linklaufzeiten</h3>
+        <p>Container-Namen müssen den Azure-Regeln entsprechen. Kürzere SAS-Laufzeiten begrenzen die Gültigkeit erzeugter Upload-, Wiedergabe- und Download-Links.</p>
+        <div class="field-row">
+            <label>Upload-Container<input asp-for="Settings.Storage.Containers.Uploads" maxlength="63" /></label>
+            <label>Video-Container<input asp-for="Settings.Storage.Containers.Finalized" maxlength="63" /></label>
+            <label>Upload-Link (Minuten)<input asp-for="Settings.Storage.Sas.UploadLifetimeMinutes" type="number" min="5" max="120" /></label>
+            <label>Maximale Upload-Linkdauer (Minuten)<input asp-for="Settings.Storage.Sas.UploadMaximumLifetimeMinutes" type="number" min="5" max="1440" /></label>
+            <label>Quell-Link für Kopie (Minuten)<input asp-for="Settings.Storage.Sas.CopySourceLifetimeMinutes" type="number" min="10" max="720" /></label>
+            <label>Wiedergabe-Link (Minuten)<input asp-for="Settings.Storage.Sas.PlaybackLifetimeMinutes" type="number" min="1" max="120" /></label>
+            <label>Download-Link (Minuten)<input asp-for="Settings.Storage.Sas.DownloadLifetimeMinutes" type="number" min="1" max="120" /></label>
+            <label>Öffentlicher Blob-Endpunkt<input asp-for="Settings.Storage.PublicBlobEndpoint" type="url" /></label>
+        </div>
+        <label><input asp-for="Settings.Storage.Sas.RequireHttps" /> SAS-Links nur über HTTPS zulassen</label>
+        <h3>Bereinigung</h3>
+        <div class="field-row">
+            <label><input asp-for="Settings.Storage.Cleanup.Enabled" /> Abgelaufene Uploads automatisch bereinigen</label>
+            <label>Bereinigungsintervall (Minuten)<input asp-for="Settings.Storage.Cleanup.IntervalMinutes" type="number" min="5" max="1440" /></label>
+            <label>Aufbewahrung abgelaufener Uploads (Stunden)<input asp-for="Settings.Storage.Cleanup.ExpiredUploadRetentionHours" type="number" min="1" max="720" /></label>
+        </div>
+        <h3>Upload-Status und Wiederherstellung</h3>
+        <div class="field-row">
+            <label>Statusmeldung (ms)<input asp-for="Settings.Upload.ProgressReportIntervalMs" type="number" /></label>
+            <label>Statusabfrage (ms)<input asp-for="Settings.Upload.StatusPollIntervalMs" type="number" /></label>
+            <label>Prüfintervall (ms)<input asp-for="Settings.Upload.VerificationPollIntervalMs" type="number" /></label>
+            <label>Maximales Abfrageintervall (ms)<input asp-for="Settings.Upload.MaxPollIntervalMs" type="number" /></label>
+            <label>Maximale Wiederholungen<input asp-for="Settings.Upload.MaxRetryAttempts" type="number" /></label>
+            <label>Basis-Wartezeit (ms)<input asp-for="Settings.Upload.RetryBaseDelayMs" type="number" /></label>
+            <label>Maximale Wartezeit (ms)<input asp-for="Settings.Upload.RetryMaxDelayMs" type="number" /></label>
+            <label>Wiederherstellungsfenster (Sekunden)<input asp-for="Settings.Upload.VerificationRecoverySeconds" type="number" /></label>
+        </div>
+        <h3>Wiedergabe und Aufbewahrung</h3>
+        <div class="field-row">
+            <label>Player-Link (Minuten)<input asp-for="Settings.Playback.SasMinutes" type="number" /></label>
+            <label>Player-Sitzung (Minuten)<input asp-for="Settings.Playback.SessionLifetimeMinutes" type="number" /></label>
+            <label>Player-Heartbeat (Sekunden)<input asp-for="Settings.Playback.HeartbeatSeconds" type="number" /></label>
+            <label>Link vor Ablauf erneuern (Sekunden)<input asp-for="Settings.Playback.RenewalLeadSeconds" type="number" /></label>
+            <label>Upload-Sitzungen behalten (Tage)<input asp-for="Settings.Retention.UploadSessionDays" type="number" /></label>
+            <label>Player-Sitzungen behalten (Tage)<input asp-for="Settings.Retention.PlaybackSessionDays" type="number" /></label>
+        </div>
+        <h3>Rate Limits</h3>
+        <p>Ein Rate Limit begrenzt die Anzahl von Vorgängen je Zeitfenster pro Client.</p>
+        <label><input asp-for="Settings.RateLimiting.Enabled" /> Rate Limits aktivieren</label>
+        <div class="field-row">
+            <label>Globales Limit<input asp-for="Settings.RateLimiting.GlobalPermitLimit" type="number" /></label>
+            <label>Globales Zeitfenster (Sekunden)<input asp-for="Settings.RateLimiting.GlobalWindowSeconds" type="number" /></label>
+            @foreach (var policy in new[] { ("Login", "Anmeldung"), ("OtpVerification", "OTP-Prüfung"), ("EmailSending", "E-Mail-Versand"), ("SasCreation", "SAS-Erstellung"), ("UploadInitialization", "Upload-Start"), ("UploadProgress", "Upload-Fortschritt"), ("UploadStatus", "Upload-Status"), ("UploadFinalize", "Upload-Abschluss"), ("PlaybackTelemetry", "Player-Meldungen"), ("GeneralApi", "Allgemeine API") })
+            {
+                var rateWindow = (RetroVideoPortal.Web.Diagnostics.RateWindow)Model.Settings.RateLimiting.GetType().GetProperty(policy.Item1)!.GetValue(Model.Settings.RateLimiting)!;
+                <label>@policy.Item2 · Vorgänge
+                    <input name="Settings.RateLimiting.@(policy.Item1).PermitLimit" type="number" min="1" max="10000" value="@rateWindow.PermitLimit" />
+                </label>
+                <label>@policy.Item2 · Zeitfenster (Sekunden)
+                    <input name="Settings.RateLimiting.@(policy.Item1).WindowSeconds" type="number" min="1" max="3600" value="@rateWindow.WindowSeconds" />
+                </label>
+            }
+        </div>
+        <h3>Portal, Mail und Protokollierung</h3>
+        <p>Die Mailserver-Angaben konfigurieren den SMTP-Versand. Zugangsdaten werden außerhalb dieses Formulars bereitgestellt.</p>
+        <div class="field-row">
+            <label>Portal-Basisadresse<input asp-for="Settings.Portal.BaseUrl" type="url" /></label>
+            <label>Öffentliche Portal-Origin<input asp-for="Settings.Portal.PublicOrigin" type="url" /></label>
+            <label>SMTP-Server<input asp-for="Settings.Mail.Host" /></label>
+            <label>SMTP-Port<input asp-for="Settings.Mail.Port" type="number" /></label>
+            <label>Absenderadresse<input asp-for="Settings.Mail.From" type="email" /></label>
+            <label>Allowed Hosts<input asp-for="Settings.AllowedHosts" /></label>
+            <label>Protokollstufe allgemein<input asp-for="Settings.Logging.Default" /></label>
+            <label>Protokollstufe ASP.NET Core<input asp-for="Settings.Logging.MicrosoftAspNetCore" /></label>
+        </div>
+        <button type="submit">Speichern und Dienst neu starten</button>
+    </form>
+</section>
 <section class="box"><h2>Systemstatus</h2><p>Komponentenstatus: <strong>@Model.HealthStatus</strong></p><p><a href="http://localhost:8025" rel="noreferrer">Mailpit öffnen</a> · <a href="/health">Healthcheck</a></p></section>
+}

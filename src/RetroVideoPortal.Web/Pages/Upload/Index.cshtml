@@ -42,8 +42,8 @@
 @if (TempData["UploadCacheMessage"] is string cacheMessage) { <p class="ok" role="status">@cacheMessage</p> }
 <section class="box">
     <h2>Upload-Cache</h2>
-    <p>Leert temporäre Uploaddateien von abgeschlossenen, abgebrochenen oder abgelaufenen Sitzungen. Videos in der Bibliothek bleiben erhalten. Noch gültige Uploadberechtigungen werden aus Sicherheitsgründen abgewartet.</p>
-    <form method="post" asp-page-handler="ClearCache" onsubmit="return confirm('Abgeschlossene und abgelaufene temporäre Uploaddateien löschen?');">
+    <p>Bricht unvollständige, fortsetzbare Uploads ab und löscht deren temporäre Dateien. Abgeschlossene Videos in der Bibliothek bleiben erhalten. Eine laufende serverseitige Video-Prüfung wird nicht unterbrochen.</p>
+    <form id="clearUploadCacheForm" method="post" asp-page-handler="ClearCache" onsubmit="return confirm('Alle unvollständigen Uploads abbrechen und ihre temporären Dateien löschen?');">
         @Html.AntiForgeryToken()
         <button type="submit">Upload-Cache leeren</button>
     </form>

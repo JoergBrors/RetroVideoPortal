@@ -1,6 +1,6 @@
 # ADR-011 — Direkte Videowiedergabe und Telemetrie
 
-**Status:** Implementiert für lokalen Entwurf; Azure Cloud und echte Storage-Diagnostics offen
+**Status:** Implementiert; Azure-Cloudbetrieb benötigt Subscription-RBAC, CORS und Zielumgebungsprüfung
 **Datum:** 2026-12-12
 
 ## Entscheidung
@@ -13,5 +13,5 @@ Ein Widerruf verhindert neue Sitzungen und SAS-Erneuerungen. Bereits ausgegebene
 
 - Azure Table speichert PlaybackSessions partitioniert pro Share; UploadSessions sind nach Owner partitioniert. ETag-Schreibschutz verhindert verlorene parallele Heartbeats.
 - MP4-Range-Streaming hängt von Containerindex und Browsercodecs ab. Der Portalprozess leitet keine vollständigen Videos weiter.
-- Azure User Delegation SAS über Managed Identity, Azure Storage Diagnostics und ein gesonderter direkter Download sind noch nicht implementiert.
+- Azure User Delegation SAS ist über Managed Identity oder zertifikatsbasierte Entra-App-Anmeldung implementiert. Azure Storage Diagnostics und Cloud-Abnahme bleiben offen.
 - Lokale Azurite-/Browserintegration und reale Geräte-/Azure-Kompatibilität müssen separat abgenommen werden.

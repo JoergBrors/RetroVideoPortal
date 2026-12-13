@@ -25,20 +25,34 @@ builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.C
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 var dataDirectory = builder.Configuration["DataDirectory"] ?? Path.Combine(builder.Environment.ContentRootPath, "data");
 Directory.CreateDirectory(dataDirectory);
+// Admin-managed, non-secret runtime parameters live on the persistent data volume.
+// The provider is added after environment variables so the admin screen is the source
+// of truth for editable runtime settings while secrets remain in environment/secret stores.
+builder.Configuration.AddJsonFile(Path.Combine(dataDirectory, "admin-settings.json"), optional: true, reloadOnChange: false);
 var sqlitePath = builder.Configuration["Database:Path"] ?? Path.Combine(dataDirectory, "portal.db");
 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(sqlitePath))!);
 
 builder.Services.AddDbContext<PortalDbContext>(options => options.UseSqlite($"Data Source={sqlitePath};Cache=Shared;Foreign Keys=True"));
 var storageConnection = builder.Configuration["Storage:ConnectionString"] ?? "UseDevelopmentStorage=true";
+builder.Services.AddSingleton<AzureStorageIdentityService>();
 builder.Services.AddSingleton(_ =>
 {
     var blobOptions = new Azure.Storage.Blobs.BlobClientOptions(Azure.Storage.Blobs.BlobClientOptions.ServiceVersion.V2025_11_05);
     blobOptions.Diagnostics.IsLoggingEnabled = false;
     blobOptions.Diagnostics.IsLoggingContentEnabled = false;
     blobOptions.Diagnostics.IsDistributedTracingEnabled = false;
+    var config = _.GetRequiredService<IConfiguration>();
+    if (string.Equals(config["Storage:AuthMode"], "Entra", StringComparison.OrdinalIgnoreCase))
+        return new BlobServiceClient(new Uri(config["Storage:BlobEndpoint"] ?? throw new InvalidOperationException("Azure BlobEndpoint ist nicht konfiguriert.")), _.GetRequiredService<AzureStorageIdentityService>().CreateCredential(), blobOptions);
     return new BlobServiceClient(storageConnection, blobOptions);
 });
-builder.Services.AddSingleton(_ => new TableServiceClient(storageConnection));
+builder.Services.AddSingleton(sp =>
+{
+    var config = sp.GetRequiredService<IConfiguration>();
+    if (string.Equals(config["Storage:AuthMode"], "Entra", StringComparison.OrdinalIgnoreCase))
+        return new TableServiceClient(new Uri(config["Storage:TableEndpoint"] ?? throw new InvalidOperationException("Azure TableEndpoint ist nicht konfiguriert.")), sp.GetRequiredService<AzureStorageIdentityService>().CreateCredential());
+    return new TableServiceClient(storageConnection);
+});
 builder.Services.AddSingleton<TablePortalStore>();
 builder.Services.AddSingleton<IPortalStore>(sp => sp.GetRequiredService<TablePortalStore>());
 builder.Services.AddSingleton<BlobVideoStorage>();
@@ -162,7 +176,7 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("playback-telemetry", context => ByIp(context, rateLimits.PlaybackTelemetry));
     options.AddPolicy("general-api", context => ByUser(context, rateLimits.GeneralApi));
 });
-builder.Services.AddHealthChecks().AddCheck<PortalDatabaseHealthCheck>("sqlite");
+builder.Services.AddHealthChecks().AddCheck<PortalDatabaseHealthCheck>("portal-dependencies");
 
 var app = builder.Build();
 await InitializeApplicationAsync(app);
@@ -216,7 +230,25 @@ app.Use(async (context, next) =>
 });
 app.UseRateLimiter();
 app.UseAuthorization();
-app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = check => check.Tags.Count == 0 || check.Tags.Contains("ready") });
+app.MapHealthChecks("/health", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Count == 0 || check.Tags.Contains("ready"),
+    ResponseWriter = async (context, report) =>
+    {
+        context.Response.ContentType = "application/json; charset=utf-8";
+        await context.Response.WriteAsJsonAsync(new
+        {
+            status = report.Status.ToString(),
+            duration = report.TotalDuration,
+            checks = report.Entries.Select(entry => new
+            {
+                name = entry.Key,
+                status = entry.Value.Status.ToString(),
+                description = entry.Value.Description
+            })
+        });
+    }
+});
 app.MapRazorPages();
 
 app.MapPost("/api/uploads/start", async (HttpContext http, IAntiforgery antiforgery, UserManager<PortalUser> users,
@@ -314,7 +346,7 @@ app.MapGet("/watch/{shareId}", async (string shareId, HttpContext http, ShareWor
     if (share is null || share.Status != ShareStatus.Active) return Results.StatusCode(StatusCodes.Status410Gone);
     var video = await store.GetVideoAsync(share.OwnerId, share.VideoVersionId, ct);
     if (video is null) return Results.NotFound();
-    var target = blobs.CreateReadSas(video.BlobName, share.ExpiresUtc, out _);
+    var target = await blobs.CreateReadSasAsync(video.BlobName, share.ExpiresUtc, _ => { }, ct);
     return Results.Redirect(target.ToString(), permanent: false, preserveMethod: false);
 }).AllowAnonymous().RequireRateLimiting("general-api");
 
@@ -329,7 +361,7 @@ app.MapGet("/watch/{shareId}/download", async (string shareId, HttpContext http,
     if (share is null || share.Status != ShareStatus.Active) return Results.StatusCode(StatusCodes.Status410Gone);
     var video = await store.GetVideoAsync(share.OwnerId, share.VideoVersionId, ct);
     if (video is null || video.Id != share.VideoVersionId) return Results.NotFound();
-    var target = blobs.CreateDownloadSas(video.BlobName, share.ExpiresUtc, out _);
+    var target = await blobs.CreateDownloadSasAsync(video.BlobName, share.ExpiresUtc, _ => { }, ct);
     return Results.Redirect(target.ToString(), permanent: false, preserveMethod: false);
 }).AllowAnonymous().RequireRateLimiting("general-api");
 

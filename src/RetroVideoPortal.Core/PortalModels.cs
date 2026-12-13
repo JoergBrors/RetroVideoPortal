@@ -113,6 +113,7 @@ public interface IPortalStore
     Task<ShareRecord?> FindShareByTokenDigestAsync(string tokenDigest, CancellationToken ct = default);
     Task<IReadOnlyList<ShareRecord>> ListSharesAsync(string ownerId, CancellationToken ct = default);
     Task RevokeShareAsync(string shareId, CancellationToken ct = default);
+    Task DeleteShareAsync(string shareId, CancellationToken ct = default);
     Task<bool> TryConsumeOneTimeLinkAsync(string shareId, DateTimeOffset consumedUtc, CancellationToken ct = default);
     Task<ChallengeRecord?> GetChallengeAsync(string shareId, CancellationToken ct = default);
     Task SetChallengeAsync(ChallengeRecord challenge, CancellationToken ct = default);

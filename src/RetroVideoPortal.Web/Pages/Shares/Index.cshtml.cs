@@ -52,6 +52,14 @@ public sealed class IndexModel(IPortalStore store) : PageModel
         return RedirectToPage();
     }
 
+    public async Task<IActionResult> OnPostDeleteAsync(string shareId, CancellationToken ct)
+    {
+        var share = await store.GetShareAsync(shareId, ct);
+        if (share is null || share.OwnerId != User.FindFirstValue(ClaimTypes.NameIdentifier)) return NotFound();
+        await store.DeleteShareAsync(shareId, ct);
+        return RedirectToPage();
+    }
+
     public async Task<IActionResult> OnPostSimulateDeliveryAsync(string shareId)
     {
         var share = await store.GetShareAsync(shareId);
