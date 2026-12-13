@@ -8,7 +8,6 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
     ILogger<UploadCoordinator> logger, IOptions<UploadRuntimeSettings> runtimeOptions)
 {
     private readonly UploadRuntimeSettings _runtime = runtimeOptions.Value;
-    private readonly long _maxFileBytes = config.GetValue<long>("Uploads:MaxFileBytes", 2L * 1024 * 1024 * 1024);
     private readonly long _ownerQuota = config.GetValue<long>("Uploads:MaxBytesPerUser", 10L * 1024 * 1024 * 1024);
     private readonly int _blockSize = Math.Clamp(config.GetValue("Uploads:BlockSizeBytes", 8 * 1024 * 1024), 1 * 1024 * 1024, 64 * 1024 * 1024);
     private readonly int _parallelism = Math.Clamp(config.GetValue("Uploads:Parallelism", 4), 1, 16);
@@ -22,8 +21,8 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
         var fileName = Path.GetFileName(request.FileName ?? "").Trim();
         if (string.IsNullOrWhiteSpace(fileName) || !fileName.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Version 0.1 akzeptiert ausschließlich MP4-Dateien.");
-        if (request.SizeBytes < 16 || request.SizeBytes > _maxFileBytes)
-            throw new InvalidDataException($"Die Datei muss zwischen 16 Byte und {_maxFileBytes} Byte groß sein.");
+        if (request.SizeBytes < 16)
+            throw new InvalidDataException("Die Datei muss mindestens 16 Byte groß sein.");
         var title = (request.Title ?? "").Trim();
         if (title.Length is < 1 or > 120) throw new InvalidDataException("Der Titel muss 1 bis 120 Zeichen lang sein.");
         if (request.Description?.Length > 2000) throw new InvalidDataException("Die Beschreibung darf höchstens 2000 Zeichen umfassen.");

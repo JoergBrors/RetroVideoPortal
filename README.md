@@ -37,7 +37,7 @@ dotnet test RetroVideoPortal.slnx
 
 Zum Starten ohne Docker müssen Azurite und Mailpit separat lokal laufen. Dann aus `src/RetroVideoPortal.Web` `dotnet run` ausführen und `Storage__ConnectionString`, `Storage__PublicBlobEndpoint`, `Portal__BaseUrl`, `Portal__PublicOrigin` und `Mail__Host` passend setzen. Admin-Einrichtung: `dotnet run -- --init-admin` in einem interaktiven Terminal.
 
-Die MP4-Grenzen, Uploadgröße (Standard 2 GiB), Benutzerquote (10 GiB) und parallelen Blockuploads sind unter `Uploads` konfigurierbar. Zweckgebundene Request-Limits und Uploadstatus-/Retryintervalle stehen unter `RateLimiting` und `Upload`; siehe [Rate-Limit-Diagnose](docs/RATE_LIMITING.md). Storage-Verbindungsdaten werden über Umgebungsvariablen oder lokale Secret-Konfiguration übergeben, nie in Git einchecken.
+Die MP4-Grenzen, Benutzerquote (Standard 10 GiB je Benutzer) und parallelen Blockuploads sind unter `Uploads` konfigurierbar. Es gibt keine feste Dateigrößengrenze; eine einzelne Datei kann das noch verfügbare Benutzerkontingent belegen. Zweckgebundene Request-Limits und Uploadstatus-/Retryintervalle stehen unter `RateLimiting` und `Upload`; siehe [Rate-Limit-Diagnose](docs/RATE_LIMITING.md). Storage-Verbindungsdaten werden über Umgebungsvariablen oder lokale Secret-Konfiguration übergeben, nie in Git einchecken.
 
 ## Betriebs- und Sicherheitsgrenzen
 

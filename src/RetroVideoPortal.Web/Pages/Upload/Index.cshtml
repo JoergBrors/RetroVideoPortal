@@ -5,7 +5,7 @@
 }
 <h1>Video-Upload</h1>
 <p>Fertige MP4-Datei auswählen. Die Übertragung geht blockweise direkt in den privaten Storage; Server und Browser laden nicht die ganze Datei in den Arbeitsspeicher.</p>
-<p class="notice">MP4-Container ist erforderlich. MOV/QuickTime wird abgelehnt. Uploadlimit: @Model.MaxFileSizeText. Keine automatische Videokonvertierung.</p>
+<p class="notice">MP4-Container ist erforderlich. MOV/QuickTime wird abgelehnt. Keine feste Dateigrößengrenze; maßgeblich ist das verfügbare Benutzer-Speicherkontingent (Standard: @Model.UserQuotaText einschließlich bereits gespeicherter Videos und aktiver Uploads). Keine automatische Videokonvertierung.</p>
 <form id="uploadForm" method="post">
     @Html.AntiForgeryToken()
     <div asp-validation-summary="ModelOnly"></div>

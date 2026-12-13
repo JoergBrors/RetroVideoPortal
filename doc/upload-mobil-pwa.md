@@ -14,7 +14,7 @@ Stand: 0.0.1 · Entscheidungsvorschlag, nicht implementiert. Die klickbare Uploa
 
 | Parameter | Vorschlag | Kommentar |
 |---|---:|---|
-| Maximale Datei | 2 GiB | Konfigurierbar; UI muss dieselbe Bytegrenze anzeigen |
+| Dateigröße | Keine feste Grenze pro Datei | Durch das verfügbare Benutzerkontingent begrenzt (Standard 10 GiB inklusive gespeicherter Videos und aktiver Sitzungen) |
 | Blockgröße | 8 MiB | Gegen Geräte-/Netzwerkprofile testen |
 | Parallelität | 4 Blöcke | Mobilfunk-/Speicherlast messen und konfigurierbar halten |
 | SAS-Laufzeit | 60 Minuten | Minimal erforderliche Rechte, einzelnes zufälliges temporäres Blobziel |
@@ -54,7 +54,6 @@ Chrome dokumentiert installierte PWA und Manifest-Registrierung als Voraussetzun
 ## Offene Fragen
 
 - Welche Azure-/Azurite-SDK-Version und welcher Browser-SDK-Pfad werden freigegeben?
-- Bedeutet „2 GB“ im Produkt 2.000.000.000 Bytes oder 2 GiB? Vorschlag oben: 2 GiB und identische Anzeige.
 - Reicht H.264/AAC als verbindliches Codec-Profil oder müssen HEVC-Aufnahmen auf bestimmten Apple-Geräten ohne Konvertierung akzeptiert werden?
 - Wie lange dürfen temporäre Uploads und nach Fehlern unvollständige Blöcke gehalten werden?
 - Welche konkreten Mindestversionen von Android, iOS und Browsern werden unterstützt?

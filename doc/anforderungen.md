@@ -17,7 +17,7 @@ Uploadparallelität, Blockgröße, Retry/Timeout und Fortschrittsintervall werde
 ## Upload und mobile Nutzung
 
 - Dateiauswahl, Drag & Drop, Fortschritt, Größe, Geschwindigkeit/Restzeit, Pause/Fortsetzen und Abbruch. Mobile Galerie-/Dateiauswahl und Kameraoption hängen vom Browser/OS ab.
-- Standardlimit 2 GiB pro Datei, 10 GiB je Uploader; konfigurierbar. Standard-Blockgröße 8 MiB, vier parallele Blöcke, Upload-SAS 30 Minuten mit maximal 120 Minuten Gesamtlebensdauer. Fünf aktive Uploads je Benutzer. Keine automatische Konvertierung.
+- Keine feste Dateigrößengrenze; Uploads sind durch das verfügbare Benutzerkontingent begrenzt (Standard 10 GiB je Uploader, einschließlich vorhandener Videos und aktiver Sitzungen). Kontingent konfigurierbar. Standard-Blockgröße 8 MiB, vier parallele Blöcke, Upload-SAS 30 Minuten mit maximal 120 Minuten Gesamtlebensdauer. Fünf aktive Uploads je Benutzer. Keine automatische Konvertierung.
 - Nur Container und MP4-Brand werden geprüft. Die Implementierung verspricht keine H.264/AAC-Kompatibilität und macht keine vollständige Codec-/Malwareprüfung.
 - Der Android-Share-Target-/PWA- und iOS-Share-Extension-Vorschlag ist nicht implementiert. Die frühere Demo markiert Betriebssystemaktionen als Simulation.
 

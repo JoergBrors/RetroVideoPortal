@@ -45,7 +45,7 @@ Neue UploadSession-Entität/Endpoints; Blob-Temp- und Final-Container; Browserup
 
 ## Offene Fragen
 
-Grenze 2.000.000.000 Bytes vs. 2 GiB; Temp-Retention; Hash-/Codecprüfer; Azure SDK-Version; SAS-Erneuerung; Uploadquoten je Benutzer.
+Temp-Retention; Hash-/Codecprüfer; Azure SDK-Version; SAS-Erneuerung; Uploadquoten je Benutzer. Eine feste Dateigrenze gibt es nicht; maßgeblich bleibt das verfügbare Benutzerkontingent.
 
 ## Akzeptanzkriterien
 
