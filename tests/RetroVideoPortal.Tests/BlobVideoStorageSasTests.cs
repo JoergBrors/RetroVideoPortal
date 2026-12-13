@@ -104,6 +104,6 @@ public sealed class BlobVideoStorageSasTests
 
     private static Dictionary<string, string> Query(Uri uri) => uri.Query.TrimStart('?').Split('&')
         .Select(pair => pair.Split('=', 2))
-        .ToDictionary(parts => Uri.UnescapeDataString(parts[0]), parts => Uri.UnescapeDataString(parts.Length > 1 ? parts[1] : ""),
+        .ToDictionary(parts => Uri.UnescapeDataString(parts[0]), parts => Uri.UnescapeDataString(parts.Length > 1 ? parts[1].Replace('+', ' ') : ""),
             StringComparer.OrdinalIgnoreCase);
 }
