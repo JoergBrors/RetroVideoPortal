@@ -86,9 +86,10 @@ async Task QuickCopyAsync(BlobClient input, BlobContainerClient source, BlobCont
         var file = Path.Combine(work.FullName, "source.wmv");
         await input.DownloadToAsync(file, limit.Token);
         var copy = Path.Combine(work.FullName, MediaFormats.PlayableCopy);
+        var duration = await DurationAsync(file, limit.Token);
         // "ultrafast": größte Geschwindigkeit, dafür größere Datei. Ungerade Maße werden für H.264 abgerundet.
         await RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-i", file, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart", copy], limit.Token);
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart", copy], limit.Token, Report(target, "mp4", duration, 0, 1));
         var image = Path.Combine(work.FullName, "thumb.jpg");
         await RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-i", file, "-vf", "thumbnail,scale=320:-2", "-frames:v", "1", image], limit.Token);
         var thumbnail = source.GetBlobClient(VideoThumbnails.BlobNameFor(input.Name));
@@ -150,6 +151,7 @@ async Task ConvertAsync(BlobClient input, BlobContainerClient source, BlobContai
         var rungs = ladder.Where(rung => rung.Size <= shortSide).ToList();
         if (rungs.Count == 0) rungs.Add((360, 800));
 
+        var duration = await DurationAsync(file, limit.Token);
         var master = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:7\n");
         foreach (var (size, kbit) in rungs)
         {
@@ -162,7 +164,7 @@ async Task ConvertAsync(BlobClient input, BlobContainerClient source, BlobContai
                 "-b:v", $"{kbit}k", "-maxrate", $"{kbit * 11 / 10}k", "-bufsize", $"{kbit * 2}k",
                 "-force_key_frames", "expr:gte(t,n_forced*4)", "-sc_threshold", "0", "-c:a", "aac", "-b:a", "128k", "-ac", "2",
                 "-f", "hls", "-hls_time", "4", "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4",
-                "-hls_fmp4_init_filename", "init.mp4", "-hls_segment_filename", Path.Combine(folder, "seg%05d.m4s"), Path.Combine(folder, "index.m3u8")], limit.Token);
+                "-hls_fmp4_init_filename", "init.mp4", "-hls_segment_filename", Path.Combine(folder, "seg%05d.m4s"), Path.Combine(folder, "index.m3u8")], limit.Token, Report(target, "hls", duration, rungs.IndexOf((size, kbit)), rungs.Count));
             var factor = (double)scaled / shortSide;
             master.Append($"#EXT-X-STREAM-INF:BANDWIDTH={(kbit * 11 / 10 + 128) * 1000},RESOLUTION={(int)Math.Round(width * factor / 2) * 2}x{(int)Math.Round(height * factor / 2) * 2}\nr{size}/index.m3u8\n");
         }
@@ -176,21 +178,49 @@ async Task ConvertAsync(BlobClient input, BlobContainerClient source, BlobContai
     finally { work.Delete(recursive: true); }
 }
 
+static async Task<double> DurationAsync(string file, CancellationToken ct) => double.TryParse(
+    (await RunAsync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file], ct)).Trim(),
+    System.Globalization.CultureInfo.InvariantCulture, out var seconds) ? seconds : 0;
+
+// Höchstens alle fünf Sekunden melden; eine fehlgeschlagene Meldung bricht die Konvertierung nicht ab.
+static Func<double, Task> Report(BlobContainerClient target, string phase, double duration, int step, int steps)
+{
+    var last = 0L;
+    return async done =>
+    {
+        if (last != 0 && Stopwatch.GetElapsedTime(last) < TimeSpan.FromSeconds(5)) return;
+        last = Stopwatch.GetTimestamp();
+        var percent = (int)((step + (duration > 0 ? Math.Clamp(done / duration, 0, 1) : 0)) * 100 / steps);
+        try { await UploadAsync(target, HlsLayout.StatusBlob, Encoding.UTF8.GetBytes($"{phase} {percent}"), CancellationToken.None); }
+        catch (Azure.RequestFailedException) { }
+    };
+}
+
 static async Task UploadAsync(BlobContainerClient target, string name, byte[] content, CancellationToken ct)
 {
     var type = name.EndsWith(".m3u8", StringComparison.Ordinal) ? "application/vnd.apple.mpegurl" : name.EndsWith(".txt", StringComparison.Ordinal) ? "text/plain" : "video/mp4";
     await target.GetBlobClient(name).UploadAsync(BinaryData.FromBytes(content), new BlobUploadOptions { HttpHeaders = new BlobHttpHeaders { ContentType = type } }, ct);
 }
 
-static async Task<string> RunAsync(string program, string[] arguments, CancellationToken ct)
+static async Task<string> RunAsync(string program, string[] arguments, CancellationToken ct, Func<double, Task>? progress = null)
 {
+    if (progress is not null) arguments = ["-progress", "pipe:1", "-nostats", .. arguments];
     var info = new ProcessStartInfo(program) { RedirectStandardOutput = true, RedirectStandardError = true };
     foreach (var argument in arguments) info.ArgumentList.Add(argument);
     using var process = Process.Start(info)!;
-    var output = process.StandardOutput.ReadToEndAsync(ct);
+    var output = progress is null ? process.StandardOutput.ReadToEndAsync(ct) : ReadProgressAsync(process.StandardOutput, progress, ct);
     var error = process.StandardError.ReadToEndAsync(ct);
     try { await process.WaitForExitAsync(ct); }
     catch (OperationCanceledException) { process.Kill(entireProcessTree: true); throw; }
     if (process.ExitCode != 0) throw new InvalidDataException($"{program} Exit {process.ExitCode}: {(await error).Split('\n')[0]}");
     return await output;
+}
+
+// ffmpeg meldet die bereits verarbeitete Zeit als "out_time_us=<Mikrosekunden>".
+static async Task<string> ReadProgressAsync(StreamReader reader, Func<double, Task> progress, CancellationToken ct)
+{
+    while (await reader.ReadLineAsync(ct) is { } line)
+        if (line.StartsWith("out_time_us=", StringComparison.Ordinal) && long.TryParse(line[12..], out var microseconds))
+            await progress(microseconds / 1_000_000d);
+    return "";
 }

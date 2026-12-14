@@ -15,6 +15,14 @@ public sealed class HlsLayoutTests
     }
 
     [Fact]
+    public void ProgressIsDescribedAndStaleReportsCountAsWaiting()
+    {
+        Assert.Equal(("MP4 wird erstellt: 42 %", (int?)42), HlsLayout.DescribeProgress("mp4 42", TimeSpan.Zero, false));
+        Assert.Equal(("Abspielbar. Wartet auf den Konverter", (int?)null), HlsLayout.DescribeProgress("hls 17", TimeSpan.FromHours(1), true));
+        Assert.Null(HlsLayout.DescribeProgress(null, TimeSpan.Zero, false).Percent);
+    }
+
+    [Fact]
     public void ForeignEntriesAndPathsAreRejected()
     {
         Assert.Throws<InvalidDataException>(() => HlsLayout.SignVariant("https://evil.example/x.m4s", "r720", new Uri("http://localhost/c?sig=1")));

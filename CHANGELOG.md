@@ -6,6 +6,7 @@
 - Beim Wechsel zwischen Azure und lokalem Storage wechselt der öffentliche Blob-Endpunkt mit; die Videobibliothek zeigt den Speicherort.
 - Der gewählte Speichermodus gilt beim Start für Endpunkt und HTTPS-Pflicht, auch wenn die Admin-Datei noch Werte des anderen Modus enthält.
 - Suche nach hängenden Upload-Prüfungen läuft auch auf Azure Table Storage (kein Filter auf null).
+- Videobibliothek zeigt den Konvertierungsstand mit Fortschrittsbalken und aktualisiert ihn selbst.
 - WMV-Upload: der Konverter erzeugt zuerst eine schnelle MP4 samt Vorschaubild, danach die HLS-Stufen; der Download liefert das Original.
 - Adaptives Streaming (HLS) für den lokalen und den Azure-Storage (User-Delegation-SAS): Konverter-Container mit FFmpeg, ein privater Container je Film, Player mit hls.js und MP4-Fallback.
 - Beim Auswählen des Azure-Storage im Adminbereich setzt das Portal die Blob-CORS-Regel selbst; fremde Regeln bleiben erhalten.

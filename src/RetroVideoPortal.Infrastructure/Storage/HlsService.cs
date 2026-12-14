@@ -5,6 +5,9 @@ namespace RetroVideoPortal.Infrastructure.Storage;
 
 public enum HlsState { Disabled, Pending, Ready, Failed }
 
+/// <param name="Final">Es ändert sich nichts mehr (fertig oder fehlgeschlagen).</param>
+public sealed record ConversionStatus(string Text, int? Percent, bool Final);
+
 /// <summary>Lesezugriff des Portals auf die HLS-Ablage im gewählten Storage.</summary>
 public sealed class HlsService(BlobVideoStorage blobs, IConfiguration configuration)
 {
@@ -16,6 +19,26 @@ public sealed class HlsService(BlobVideoStorage blobs, IConfiguration configurat
         var container = blobs.GetContainer(HlsLayout.ContainerFor(videoBlobName));
         if (await container.GetBlobClient(HlsLayout.MasterPlaylist).ExistsAsync(ct)) return HlsState.Ready;
         return await container.GetBlobClient(HlsLayout.FailedMarker).ExistsAsync(ct) ? HlsState.Failed : HlsState.Pending;
+    }
+
+    public async Task<ConversionStatus> GetConversionAsync(string videoBlobName, CancellationToken ct = default)
+    {
+        var state = await GetStateAsync(videoBlobName, ct);
+        var wmv = MediaFormats.IsWmv(videoBlobName);
+        if (state == HlsState.Ready) return new("Adaptives Streaming bereit", null, true);
+        var playable = !wmv || await HasPlayableCopyAsync(videoBlobName, ct);
+        if (state == HlsState.Failed) return new(playable ? "Konvertierung fehlgeschlagen (nur MP4)" : "Konvertierung fehlgeschlagen (nur Download)", null, true);
+        string? status = null;
+        var age = TimeSpan.MaxValue;
+        try
+        {
+            var content = (await blobs.GetContainer(HlsLayout.ContainerFor(videoBlobName)).GetBlobClient(HlsLayout.StatusBlob).DownloadContentAsync(ct)).Value;
+            status = content.Content.ToString();
+            age = DateTimeOffset.UtcNow - content.Details.LastModified;
+        }
+        catch (RequestFailedException e) when (e.Status == 404) { }
+        var (text, percent) = HlsLayout.DescribeProgress(status, age, playable);
+        return new(text, percent, false);
     }
 
     /// <summary>Ob die schnell erzeugte MP4 eines WMV-Films schon abspielbar ist.</summary>

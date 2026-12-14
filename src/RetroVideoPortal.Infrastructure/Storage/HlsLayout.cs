@@ -11,6 +11,20 @@ public static partial class HlsLayout
     public const string ContainerPrefix = "hls-";
     public const string MasterPlaylist = "master.m3u8";
     public const string FailedMarker = "failed.txt";
+    /// <summary>Fortschrittsmeldung des Konverters: "mp4 42" oder "hls 17" (Prozent).</summary>
+    public const string StatusBlob = "status.txt";
+
+    /// <summary>Text für die Oberfläche. Eine veraltete Meldung gilt nicht mehr als laufend.</summary>
+    public static (string Text, int? Percent) DescribeProgress(string? status, TimeSpan age, bool playable)
+    {
+        var parts = (status ?? "").Split(' ');
+        var prefix = playable ? "Abspielbar. " : "";
+        if (age > TimeSpan.FromMinutes(5) || parts.Length != 2 || !int.TryParse(parts[1], out var percent))
+            return (prefix + "Wartet auf den Konverter", null);
+        percent = Math.Clamp(percent, 0, 100);
+        return (prefix + (parts[0] == "mp4" ? "MP4 wird erstellt: " : "Qualitätsstufen werden erstellt: ") + percent + " %", percent);
+    }
+
     public const string SourceMetadata = "rvpsource";
 
     /// <summary>Aus dem Blobnamen abgeleitet, damit weder Datenmodell noch Bestandsdaten geändert werden.</summary>

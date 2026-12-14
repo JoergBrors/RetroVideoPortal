@@ -331,6 +331,20 @@ static bool TryDecodeImages(DescribeImagesRequest request, out List<byte[]> imag
 }
 var videosApi = UploaderGroup("/api/videos");
 
+// Stand der Konvertierung für die eigene Videobibliothek.
+videosApi.MapGet("/conversion", async (HttpContext http, IPortalStore store, HlsService hls, CancellationToken ct) =>
+{
+    var result = new List<object>();
+    if (hls.Enabled)
+        foreach (var video in await store.ListVideosAsync(OwnerId(http), includeArchived: true, ct))
+        {
+            var status = await hls.GetConversionAsync(video.BlobName, ct);
+            result.Add(new { id = video.Id, status.Text, status.Percent, status.Final });
+        }
+    http.Response.Headers.CacheControl = "no-store";
+    return Results.Ok(result);
+}).RequireRateLimiting("general-api");
+
 // Vorschaubilder: kleine, vom Browser erzeugte JPEGs (keine Videodaten), nur für den Besitzer.
 // KI-Beschreibung einzelner Standbilder: standardmäßig aus; lokal (Ollama) oder OpenAI mit Einwilligung je Aufruf. Ergebnis ist ein unverifizierter Vorschlag.
 var describeApi = UploaderGroup("/api/describe");

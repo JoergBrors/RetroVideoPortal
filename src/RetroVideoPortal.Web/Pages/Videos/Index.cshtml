@@ -22,9 +22,16 @@
             else if (job.Status == "Failed") { <p class="bad">Batch-Beschreibung fehlgeschlagen: @job.Error</p> }
             else { <p class="muted">Batch-Beschreibung angefordert (bis zu 24 Stunden).</p> }
         }</td><td>v@video.Version</td><td>@video.FileName</td><td>@Model.Size(video.SizeBytes)</td><td>@video.CreatedUtc.ToString("u")</td><td><code>@(video.ETag.Length > 16 ? video.ETag[..16] + "…" : video.ETag)</code><br /><span class="muted">@video.ContentType</span></td><td>@(video.Archived ? "Archiviert" : "Aktiv")
-        @if (Model.Streaming.TryGetValue(video.Id, out var streaming))
+        @if (Model.Conversions.TryGetValue(video.Id, out var conversion))
         {
-            <br /><span class="muted">@(streaming == RetroVideoPortal.Infrastructure.Storage.HlsState.Ready ? "Adaptives Streaming bereit" : streaming == RetroVideoPortal.Infrastructure.Storage.HlsState.Failed ? "Konvertierung fehlgeschlagen (nur MP4)" : Model.QuickCopies.Contains(video.Id) ? "Abspielbar, Qualitätsstufen werden erstellt" : "Wird konvertiert")</span>
+            <div data-conversion="@video.Id" data-final="@(conversion.Final ? "true" : "false")" role="status">
+                <span class="muted">@conversion.Text</span>
+                @if (!conversion.Final)
+                {
+                    if (conversion.Percent is int percent) { <progress class="conversion" max="100" value="@percent" aria-label="Fortschritt der Konvertierung"></progress> }
+                    else { <progress class="conversion" max="100" aria-label="Konvertierung läuft oder wartet"></progress> }
+                }
+            </div>
         }
         @if (!video.Archived)
         {
@@ -34,3 +41,4 @@
     </td></tr>
 }
 </tbody></table></div></section>
+<script src="/js/conversion.js" defer></script>
