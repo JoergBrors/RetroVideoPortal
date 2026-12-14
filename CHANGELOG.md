@@ -1,5 +1,11 @@
 # Changelog
 
+## Unveröffentlicht — Vorschaubild und Bildentnahme
+
+- Browser entnimmt beim Auswählen bzw. Aufnehmen bis zu 6 verkleinerte Standbilder und zeigt Dauer/Auflösung; ein kontrastreicher Frame wird als Vorschaubild markiert. Lokal, ohne Übertragung; nicht dekodierbare Dateien erhalten eine Meldung, der Upload bleibt möglich.
+- Nach erfolgreichem Upload wird das Vorschaubild optional gespeichert (`POST/GET /api/videos/{id}/thumbnail`, JPEG ≤ 256 KiB, nur Besitzer) und in der Videobibliothek angezeigt; Löschen eines Videos löscht auch das Vorschaubild. Keine Schemaänderung, keine Migration.
+- Gemeinsamer Uploader-Filter (Rolle, CSRF) jetzt für `/api/uploads` und `/api/videos`.
+
 ## Unveröffentlicht — Videorecorder und gemeinsame API
 
 - Neuer Browser-Videorecorder (Kamera/Mikrofon oder Bildschirm, Pause, lokales Speichern) auf der Upload-Seite; nimmt nur MP4 auf und übergibt die Datei an den bestehenden SAS-Blockupload. Details: `docs/CLIENT_API.md`.

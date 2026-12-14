@@ -7,10 +7,10 @@
 <p>Freigegebene Videoversionen werden nicht überschrieben. Archivierte Dateien bleiben für bereits bestehende Freigaben erreichbar, bis diese ablaufen oder widerrufen werden.</p>
 @if (TempData["VideoMessage"] is string message) { <p class="ok" role="status">@message</p> }
 <p><a class="button" asp-page="/Upload/Index">MP4 hochladen</a></p>
-<section class="box"><div class="table-wrap"><table><thead><tr><th>Titel</th><th>Version</th><th>Datei</th><th>Größe</th><th>Upload (UTC)</th><th>ETag</th><th>Status/Aktion</th></tr></thead><tbody>
+<section class="box"><div class="table-wrap"><table><thead><tr><th>Vorschau</th><th>Titel</th><th>Version</th><th>Datei</th><th>Größe</th><th>Upload (UTC)</th><th>ETag</th><th>Status/Aktion</th></tr></thead><tbody>
 @foreach (var video in Model.Videos)
 {
-    <tr><td>@video.Title<br /><span class="muted">@video.Description</span></td><td>v@video.Version</td><td>@video.FileName</td><td>@Model.Size(video.SizeBytes)</td><td>@video.CreatedUtc.ToString("u")</td><td><code>@(video.ETag.Length > 16 ? video.ETag[..16] + "…" : video.ETag)</code><br /><span class="muted">@video.ContentType</span></td><td>@(video.Archived ? "Archiviert" : "Aktiv")
+    <tr><td><img class="video-thumb" src="/api/videos/@video.Id/thumbnail" alt="" width="128" height="72" loading="lazy" onerror="this.hidden=true" /></td><td>@video.Title<br /><span class="muted">@video.Description</span></td><td>v@video.Version</td><td>@video.FileName</td><td>@Model.Size(video.SizeBytes)</td><td>@video.CreatedUtc.ToString("u")</td><td><code>@(video.ETag.Length > 16 ? video.ETag[..16] + "…" : video.ETag)</code><br /><span class="muted">@video.ContentType</span></td><td>@(video.Archived ? "Archiviert" : "Aktiv")
         @if (!video.Archived)
         {
             <form method="post" asp-page-handler="Archive"><input type="hidden" name="videoId" value="@video.Id" /><button type="submit">Archivieren</button></form>

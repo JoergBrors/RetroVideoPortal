@@ -254,10 +254,10 @@ app.MapHealthChecks("/health", new HealthCheckOptions
 });
 app.MapRazorPages();
 
-// Gemeinsame Upload-API: Uploader-Rolle, aktiver Benutzer und (für schreibende Methoden)
-// CSRF-Prüfung gelten einheitlich für alle Endpunkte der Gruppe. Rate-Limit-Policies bleiben
+// Gemeinsame Uploader-API: Uploader-Rolle, aktiver Benutzer und (für schreibende Methoden)
+// CSRF-Prüfung gelten einheitlich für alle Endpunkte der Gruppen. Rate-Limit-Policies bleiben
 // bewusst pro Endpunkt getrennt (Start, SAS, Fortschritt, Status, Finalisierung).
-var uploadApi = app.MapGroup("/api/uploads")
+RouteGroupBuilder UploaderGroup(string prefix) => app.MapGroup(prefix)
     .RequireAuthorization("Uploader")
     .AddEndpointFilter(async (EndpointFilterInvocationContext context, EndpointFilterDelegate next) =>
     {
@@ -269,6 +269,40 @@ var uploadApi = app.MapGroup("/api/uploads")
             return (object?)Results.BadRequest(new { error = "Sitzung abgelaufen. Bitte Seite neu laden." });
         return await next(context);
     });
+var uploadApi = UploaderGroup("/api/uploads");
+var videosApi = UploaderGroup("/api/videos");
+
+// Vorschaubilder: kleine, vom Browser erzeugte JPEGs (keine Videodaten), nur für den Besitzer.
+videosApi.MapPost("/{id}/thumbnail", async (string id, HttpContext http, IPortalStore store, BlobVideoStorage blobs, CancellationToken ct) =>
+{
+    if (!string.Equals(http.Request.ContentType?.Split(';')[0].Trim(), "image/jpeg", StringComparison.OrdinalIgnoreCase))
+        return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+    if (http.Request.ContentLength is > VideoThumbnails.MaxBytes) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+    var video = await store.GetVideoAsync(OwnerId(http), id, ct);
+    if (video is null) return Results.NotFound();
+    using var buffer = new MemoryStream();
+    var chunk = new byte[16 * 1024];
+    int read;
+    while ((read = await http.Request.Body.ReadAsync(chunk, ct)) > 0)
+    {
+        if (buffer.Length + read > VideoThumbnails.MaxBytes) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        buffer.Write(chunk, 0, read);
+    }
+    var data = buffer.ToArray();
+    if (!VideoThumbnails.IsJpeg(data)) return Results.BadRequest(new { error = "Das Vorschaubild ist kein gültiges JPEG." });
+    await blobs.SaveThumbnailAsync(video.BlobName, data, ct);
+    return Results.NoContent();
+}).RequireRateLimiting("general-api");
+
+videosApi.MapGet("/{id}/thumbnail", async (string id, HttpContext http, IPortalStore store, BlobVideoStorage blobs, CancellationToken ct) =>
+{
+    var video = await store.GetVideoAsync(OwnerId(http), id, ct);
+    if (video is null) return Results.NotFound();
+    var data = await blobs.ReadThumbnailAsync(video.BlobName, ct);
+    if (data is null) return Results.NotFound();
+    http.Response.Headers.CacheControl = "private, max-age=3600";
+    return Results.File(data, "image/jpeg");
+}).RequireRateLimiting("general-api");
 
 uploadApi.MapPost("/start", async (HttpContext http, UploadCoordinator uploads, UploadStartRequest request, CancellationToken ct) =>
 {

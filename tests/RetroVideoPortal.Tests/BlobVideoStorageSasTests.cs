@@ -107,3 +107,24 @@ public sealed class BlobVideoStorageSasTests
         .ToDictionary(parts => Uri.UnescapeDataString(parts[0]), parts => Uri.UnescapeDataString(parts.Length > 1 ? parts[1].Replace('+', ' ') : ""),
             StringComparer.OrdinalIgnoreCase);
 }
+
+public sealed class VideoThumbnailTests
+{
+    [Theory]
+    [InlineData("id/version-001.mp4", "id/version-001.thumb.jpg")]
+    [InlineData("owner/video.mp4", "owner/video.thumb.jpg")]
+    [InlineData("a.b/noext", "a.b/noext.thumb.jpg")]
+    public void BlobNameIsDerivedFromVideoBlob(string video, string expected)
+        => Assert.Equal(expected, RetroVideoPortal.Infrastructure.Storage.VideoThumbnails.BlobNameFor(video));
+
+    [Fact]
+    public void OnlyBoundedJpegSignaturesAreAccepted()
+    {
+        var jpeg = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 0xFF, 0xD9 };
+        Assert.True(RetroVideoPortal.Infrastructure.Storage.VideoThumbnails.IsJpeg(jpeg));
+        Assert.False(RetroVideoPortal.Infrastructure.Storage.VideoThumbnails.IsJpeg(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0, 0 }));
+        Assert.False(RetroVideoPortal.Infrastructure.Storage.VideoThumbnails.IsJpeg(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 }));
+        Assert.False(RetroVideoPortal.Infrastructure.Storage.VideoThumbnails.IsJpeg(new byte[RetroVideoPortal.Infrastructure.Storage.VideoThumbnails.MaxBytes + 1]));
+        Assert.False(RetroVideoPortal.Infrastructure.Storage.VideoThumbnails.IsJpeg([]));
+    }
+}

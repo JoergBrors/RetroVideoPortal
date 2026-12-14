@@ -112,6 +112,7 @@
             } catch { /* The selected File remains available to the uploader even if the browser blocks input assignment. */ }
         }
         file = candidate; completed.clear(); reportedBytes = 0; lastProgressValue = -1; progressDirty = false; lastProgressSentAt = 0; sessionStorage.removeItem('rvp-upload-success'); $('uploadDone').hidden = true; updateProgress();
+        document.dispatchEvent(new CustomEvent('rvp:file-selected', { detail: { file } }));
         $('startButton').disabled = false;
         $('resumeButton').disabled = !uploadId;
         $('cancelButton').disabled = !uploadId || blobCommitted;
@@ -269,7 +270,21 @@
         }
         throw lastError || new Error('Storage konnte die Upload-Blöcke nicht finalisieren.');
     }
+    // Best effort: ein Fehler hier darf den abgeschlossenen Upload nie beeinträchtigen.
+    async function uploadThumbnail(videoId) {
+        const current = window.RVP.frames?.current;
+        if (!videoId || !file || !current || current.file !== file) return;
+        const frame = current.result.frames[current.result.thumbnailIndex];
+        if (!frame) return;
+        try {
+            await portal.request('/api/videos/' + encodeURIComponent(videoId) + '/thumbnail', {
+                method: 'POST', credentials: 'same-origin', body: frame.blob,
+                headers: { 'Content-Type': 'image/jpeg', 'X-CSRF-TOKEN': formToken }
+            }, false);
+        } catch { /* Vorschaubild ist optional. */ }
+    }
     function markUploadCompleted(expectedSize = file?.size || 0) {
+        void uploadThumbnail(uploadId);
         if (progressTimer) { window.clearTimeout(progressTimer); progressTimer = 0; }
         pollingController?.abort(); pollingController = null;
         const wasSize = file?.size || expectedSize;

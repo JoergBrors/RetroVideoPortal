@@ -24,6 +24,7 @@ public sealed class IndexModel(IPortalStore store, BlobVideoStorage blobs) : Pag
             if (share.VideoVersionId == videoId && !share.Revoked)
                 await store.RevokeShareAsync(share.Id, ct);
         await blobs.DeleteAsync(blobs.VideoContainerName, video.BlobName, ct);
+        await blobs.DeleteThumbnailAsync(video.BlobName, ct);
         await store.DeleteVideoAsync(owner, videoId, ct);
         TempData["VideoMessage"] = "Video und zugehörige aktive Freigaben wurden gelöscht.";
         return RedirectToPage();

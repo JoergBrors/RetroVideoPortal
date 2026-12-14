@@ -343,6 +343,25 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
         return candidates;
     }
 
+    public async Task SaveThumbnailAsync(string videoBlobName, ReadOnlyMemory<byte> jpeg, CancellationToken ct = default)
+    {
+        if (!VideoThumbnails.IsJpeg(jpeg.Span)) throw new InvalidDataException("Das Vorschaubild ist kein gültiges JPEG oder zu groß.");
+        using var stream = new MemoryStream(jpeg.ToArray(), writable: false);
+        await VideoBlob(VideoThumbnails.BlobNameFor(videoBlobName)).UploadAsync(stream, new BlobUploadOptions
+        {
+            HttpHeaders = new BlobHttpHeaders { ContentType = "image/jpeg", CacheControl = "private, max-age=3600" }
+        }, ct);
+    }
+
+    public async Task<byte[]?> ReadThumbnailAsync(string videoBlobName, CancellationToken ct = default)
+    {
+        try { return (await VideoBlob(VideoThumbnails.BlobNameFor(videoBlobName)).DownloadContentAsync(ct)).Value.Content.ToArray(); }
+        catch (RequestFailedException e) when (e.Status == 404) { return null; }
+    }
+
+    public Task DeleteThumbnailAsync(string videoBlobName, CancellationToken ct = default) =>
+        DeleteAsync(_videoContainer, VideoThumbnails.BlobNameFor(videoBlobName), ct);
+
     public BlobClient GetVideoClient(string blobName) => VideoBlob(blobName);
     public string TemporaryContainerName => _temporaryContainer;
     public string VideoContainerName => _videoContainer;

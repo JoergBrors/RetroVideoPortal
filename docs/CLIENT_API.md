@@ -22,3 +22,12 @@ Gemeinsame Hilfen für alle Seiten; `upload.js` und `rvp-recorder.js` nutzen sie
 ## Server: Gruppe `/api/uploads`
 
 Alle Upload-Endpunkte hängen an `app.MapGroup("/api/uploads")` in `Program.cs`. Ein gemeinsamer Endpoint-Filter erzwingt Uploader-Rolle, aktiven Benutzer und für schreibende Methoden die CSRF-Prüfung. Rate-Limit-Policies bleiben pro Endpunkt getrennt (`upload-initialization`, `sas-creation`, `upload-progress`, `upload-finalize`, `upload-status`, `general-api`); das globale Limit bleibt aktiv.
+
+## Browser: Bildentnahme und Vorschaubild (`wwwroot/js/rvp-frames.js`)
+
+- `RVP.frames.extract(file, { count = 6, maxWidth = 512, quality = 0.8, signal })` → `{ durationSeconds, width, height, frames: [{ timeSeconds, blob, contrast }], thumbnailIndex }`. Die Datei wird per Object-URL gestreamt (nicht komplett geladen); es werden nur verkleinerte JPEGs erzeugt, nichts wird übertragen.
+- Als Vorschaubild wird der kontrastreichste Frame gewählt (vermeidet schwarze Anfangsbilder).
+- Nicht dekodierbare Dateien (z. B. HEVC ohne Browser-Decoder) liefern eine verständliche Fehlermeldung; der Upload bleibt möglich. Die Vorschau ist kein Codec-Nachweis (siehe ADR-019).
+- Die Upload-Seite zeigt die Standbilder in einem Panel. `upload.js` sendet nach erfolgreichem Abschluss das gewählte Bild best effort an `POST /api/videos/{id}/thumbnail` (`image/jpeg`, höchstens 256 KiB, JPEG-Signatur wird geprüft, kein serverseitiges Dekodieren). Es ist ein Bild, keine Videodaten.
+- `GET /api/videos/{id}/thumbnail` liefert es nur dem Besitzer (`private, max-age=3600`). Gespeichert wird neben der Videoversion im finalen Container (`<videoblob>.thumb.jpg`); beim Löschen des Videos wird es mit gelöscht. Es zählt nicht zum Benutzerkontingent.
+- Die Standbilder sind auch die Grundlage einer späteren, optionalen KI-Beschreibung (noch nicht entschieden: lokal oder extern).
