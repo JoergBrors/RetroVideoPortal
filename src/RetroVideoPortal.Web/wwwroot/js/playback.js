@@ -141,6 +141,49 @@
         scheduleRenewal();
         show('Direkt-Streaming aktiv · Übertragungs-Bytes: unbekannt');
     }
+    // Anzeige, was gerade gestreamt wird, und Mindestpuffer bei schlechter Verbindung.
+    const minimumBufferSeconds = 40;
+    function bufferedAhead() {
+        for (let i = 0; i < video.buffered.length; i++) {
+            if (video.buffered.start(i) <= video.currentTime + 0.5 && video.buffered.end(i) > video.currentTime) return video.buffered.end(i) - video.currentTime;
+        }
+        return 0;
+    }
+    function watchStream() {
+        const info = document.getElementById('streamInfo');
+        let holding = false;
+        const target = () => Math.max(0, Math.min(minimumBufferSeconds, (video.duration || minimumBufferSeconds) - video.currentTime - 1));
+        const kbit = value => Math.round(value / 1000).toLocaleString('de-DE') + ' kbit/s';
+        function update() {
+            if (stopped || !hls) { info.hidden = true; holding = false; return; }
+            // Die Stufe an der Abspielposition; die zuletzt geladene kann schon eine andere sein.
+            const level = hls.levels[hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel];
+            const ahead = bufferedAhead();
+            if (holding && ahead >= target()) {
+                holding = false;
+                video.play().catch(() => show('Puffer gefüllt. Bitte Wiedergabe starten.'));
+            }
+            const parts = [];
+            if (level) parts.push('Stufe ' + Math.min(level.width, level.height) + 'p (' + level.width + '×' + level.height + ', bis ' + kbit(level.bitrate) + ')');
+            parts.push('Puffer ' + Math.floor(ahead) + ' s');
+            if (hls.bandwidthEstimate) parts.push('Leitung geschätzt ' + kbit(hls.bandwidthEstimate));
+            info.textContent = parts.join(' · ');
+            info.hidden = false;
+            if (holding) show('Langsame Verbindung: Puffer wird gefüllt (' + Math.floor(ahead) + ' von ' + Math.ceil(target()) + ' s). „Abspielen“ startet sofort.');
+        }
+        video.addEventListener('waiting', () => {
+            if (holding || stopped || !hls || video.seeking || video.paused) return;
+            const level = hls.levels[hls.loadLevel];
+            // Bei reichlich Bandbreite ist der Puffer sofort wieder voll; dann nicht anhalten.
+            if (level && hls.bandwidthEstimate > level.bitrate * 2) return;
+            holding = true;
+            video.pause();
+        });
+        // Drückt die Person selbst auf Abspielen, wird nicht weiter gewartet.
+        video.addEventListener('play', () => { holding = false; });
+        window.setInterval(update, 1000);
+    }
+
     // HLS passt die Qualität an die Bandbreite an; bei jedem endgültigen Fehler bleibt die MP4.
     const hlsUrl = video.dataset.hls;
     if (hlsUrl && window.Hls?.isSupported()) {
@@ -156,10 +199,6 @@
             abrBandWidthUpFactor: 0.6
         });
         let recovered = false;
-        hls.on(window.Hls.Events.LEVEL_SWITCHED, (_, data) => {
-            const level = hls.levels[data.level];
-            if (level) show('Adaptives Streaming · aktuelle Stufe ' + Math.min(level.width, level.height) + 'p');
-        });
         hls.on(window.Hls.Events.ERROR, (_, data) => {
             if (!data.fatal || stopped) return;
             if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !recovered) { recovered = true; hls.recoverMediaError(); return; }
@@ -167,6 +206,7 @@
             hls = null;
             startProgressive();
         });
+        watchStream();
         hls.loadSource(hlsUrl);
         hls.attachMedia(video);
     } else {

@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht — Wiedergabe bei langsamer Leitung
 
+- Anzeige von Stufe, Puffer und geschätzter Leitung; bei langsamer Verbindung werden nach einem Hänger erst 40 s gepuffert.
 - Zusätzliche 240p-Stufe, größerer Vorlaufpuffer und vorsichtiger Start des Players. Noch nicht mit neuem Capture gemessen.
 
 ## Unveröffentlicht — Verteilter Transcoder, Paket P1 (Grundlage, noch nicht aktiv)

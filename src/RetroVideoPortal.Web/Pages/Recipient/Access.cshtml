@@ -37,6 +37,7 @@ else
                     data-heartbeat-url="/api/playback/@Model.Share.Id/@Model.PlaybackSessionId/heartbeat"
                     data-heartbeat-seconds="@Model.HeartbeatIntervalSeconds" data-renew-lead-seconds="@Model.RenewalLeadSeconds"
                     aria-label="Video @Model.VideoTitle"></video>
+                <p id="streamInfo" class="muted" hidden></p>
                 <p id="playbackStatus" class="notice" role="status" aria-live="polite">Video wird direkt aus dem privaten Blob Storage geladen. Übertragung: unbekannt; Player-Telemetrie wird als clientseitige Meldung gekennzeichnet.</p>
                 <form id="playbackAntiforgery" hidden>@Html.AntiForgeryToken()</form>
             }
