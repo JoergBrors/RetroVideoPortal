@@ -34,10 +34,13 @@ Messwerte zu Dateigrößen, Transkodierdauer oder Kosten liegen nicht vor. Aussa
 
 - Der Worker erzeugt zusätzlich mehrere Qualitätsstufen (Hypothese: 1080p/720p/480p, je H.264/AAC), CMAF/fMP4-Segmente von 4–6 s und ein Master-/Variantenmanifest.
 - Der Empfänger-Player nutzt `hls.js` (Safari nativ). Ist keine adaptive Variante verfügbar, bleibt der progressive MP4-Pfad der Fallback.
-- Zugriffsschutz (zwei Optionen, in Stufe 3 zu entscheiden):
-  - **A: Portal-signiertes Manifest.** Das Portal liefert das Manifest und ersetzt jede Segment-URL durch eine kurz gültige, blobgebundene Lese-SAS. Passt zu ADR-018 (minimal, pro Blob). Nachteil: viele SAS, Manifest-Neuerzeugung bei Erneuerung, Last auf dem Portal (Manifest ist klein, keine Videodaten).
-  - **B: Verzeichnis- oder Container-SAS (nur Read).** Wenige URLs, einfacher Player. Setzt einen Speicher mit hierarchischem Namespace (Verzeichnis-SAS) oder einen eigenen Container pro Video voraus und widerspricht dem blobgebundenen Prinzip.
-- Empfohlen als Ausgangspunkt: Option A.
+- Zugriffsschutz (Entscheidung des Auftraggebers, 2026-12-14): **ein privater Container pro Film** für alle HLS-Dateien (Manifeste und Segmente), Leserecht über eine **Container-SAS** (`sr=c`, nur `r`, kein `l`/`w`/`d`).
+  - Container: `hls-<zufällige-id>` (Kleinbuchstaben/Ziffern, ≤ 63 Zeichen), angelegt vom Worker beim ersten Konvertieren in demselben Storage-Konto. Die bestehenden Container `video-temp` und `videos-private` und ihre Defaults bleiben unverändert; Bestandsvideos werden nicht migriert.
+  - SAS-Lebensdauer: kurz, aber mindestens Videolänge plus Reserve, höchstens bis Freigabeende. Im Entra-Modus ist es eine User-Delegation-SAS.
+  - **Manifest über das Portal:** Relative Segment-URLs übernehmen die SAS-Query nicht (Safari-nativ lädt Segmente ohne Token). Deshalb liefert das Portal Master- und Variantenmanifest als kleine Textantworten (`/hls/{shareId}/…`, ohne Videodaten, `no-store`) und schreibt absolute Segment-URLs mit der Container-SAS ein. Segmente kommen weiterhin direkt vom Blob Storage.
+  - **Erneuerung:** `hls.js` kann das Token pro Request austauschen (Erneuerung ohne Unterbrechung). Safari-nativ kann das nicht; dort muss die SAS-Laufzeit die Wiedergabe abdecken. Das ist ein Kompromiss, der in den Tests belegt werden muss.
+  - **Widerruf:** Eine bereits ausgestellte SAS lässt sich nicht einzeln widerrufen. Mit Container pro Film bleibt als Notbremse das Löschen des Containers oder, bei Konto-Schlüssel-SAS, eine Stored Access Policy. User-Delegation-SAS (Entra) unterstützt keine Stored Access Policy; dort widerruft nur der Delegationsschlüssel (betrifft alle SAS) oder das Löschen des Containers.
+  - **Vorteile:** Rechte sind pro Film isoliert, ein Film ist mit einer Operation löschbar, wenige URLs und ein einfacher Player. **Nachteile:** Container-SAS ist breiter als Blob-SAS (alle Dateien des Films lesbar), viele Container im Konto, Anlegen/Löschen braucht Container-Rechte für die Worker-Identität (nicht für das Webportal), und die Regel „Containerumbenennung/Migration nur mit Freigabe“ aus `AGENTS.md` bleibt bestehen.
 - CORS: `GET`, `HEAD`, `OPTIONS` und `Range` müssen für Manifest und Segmente zulässig sein (heute bereits abgedeckt).
 - Telemetrie bleibt `ClientReported`; Bitratenwechsel sind clientseitige Meldungen und keine verifizierte Übertragung.
 
@@ -62,7 +65,8 @@ Messwerte zu Dateigrößen, Transkodierdauer oder Kosten liegen nicht vor. Aussa
 
 - Medienparser und ffmpeg sind Angriffsfläche: Sandbox/Container ohne Privilegien, Ressourcen- und Zeitlimits, aktuelle Versionen, keine Verarbeitung im Webprozess.
 - Keine SAS-URLs oder Storage-Keys in Logs oder Dateien; Worker-Logs ohne URLs.
-- Eingabe-SAS: eine Blob, nur Read, kurz gültig. Ausgabe: nur Create/Write auf den festgelegten Zielpfad.
+- Eingabe-SAS: eine Blob, nur Read, kurz gültig. Ausgabe: Worker-Identität darf nur Container mit Präfix `hls-` anlegen/beschreiben; Webportal bekommt nur Lesezugriff zum SAS-Ausstellen.
+- KI-Analyse von Videoinhalten ist hier nicht spezifiziert (siehe offene Fragen).
 - Fehlerhafte oder bösartige Dateien werden nie freigegeben.
 
 ## Nicht in diesem ADR
@@ -75,9 +79,10 @@ Messwerte zu Dateigrößen, Transkodierdauer oder Kosten liegen nicht vor. Aussa
 1. Sind H.264/AAC verbindlich oder soll HEVC (iPhone) ohne Konvertierung durchgelassen werden?
 2. Wo läuft der Worker (lokal per Docker, eigener Azure-Dienst)? Das bestimmt Kosten und Freigaben.
 3. Zählen abgeleitete Versionen zum Benutzerkontingent?
-4. HLS-Zugriff: Option A (Portal-signiertes Manifest) oder B (Verzeichnis-SAS, hierarchischer Namespace)?
+4. (Entschieden: Container pro Film mit Container-SAS und Portal-Manifest.) Offen: SAS-Laufzeit für Safari-nativ, Namensschema und Aufbewahrung der Container nach Löschen eines Films.
 5. Welche Qualitätsstufen und Maximalauflösung/-bitrate?
 6. Sollen Bestandsvideos nachträglich analysiert oder konvertiert werden?
+7. KI-Analyse des Films (Anforderung vom 2026-12-14, Satz unvollständig): Was genau soll bestimmt werden (z. B. Szenen/Kapitel, Transkript, Titel/Inhalt erkennen)? Und darf sie nur lokal laufen? Private Videos an externe KI-Dienste zu senden ist ein Datenschutz- und Freigabethema.
 
 ## Akzeptanzkriterien
 
@@ -93,5 +98,6 @@ Stufe 2:
 
 Stufe 3:
 - Wiedergabe mit gedrosselter Bandbreite wechselt die Stufe; gemessen mit neuem Capture, bevor Verbesserungen behauptet werden.
-- Alle Segment-URLs sind blobgebunden, nur lesend und kurz gültig (Option A); Erneuerung unterbricht die Wiedergabe nicht.
+- Die Container-SAS ist nur lesend (`r`), auf genau den Film-Container beschränkt und läuft vor Freigabeende ab; Erneuerung mit `hls.js` unterbricht die Wiedergabe nicht; Safari-nativ ist gesondert getestet.
+- Löschen eines Films entfernt seinen HLS-Container; ein Zugriff mit abgelaufener oder fremder SAS wird abgelehnt (synthetischer Test).
 - Fallback auf progressives MP4 funktioniert; Telemetrie bleibt `ClientReported`.
