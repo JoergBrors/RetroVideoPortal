@@ -2,6 +2,7 @@
 
 **Status:** Proposed · Freigabe ausstehend
 **Datum:** 2026-12-11
+**Fortführung:** [ADR-019](../../docs/ADR/ADR-019-konvertierung-und-adaptives-streaming.md) (Entwurf zu Codec-Prüfung, Konvertierung, adaptivem Streaming)
 
 ## Kontext
 

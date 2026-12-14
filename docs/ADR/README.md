@@ -7,6 +7,7 @@
 - [ADR-016 Datensparsame Statusmessung](ADR-016-telemetrie-datenschutz.md)
 - [ADR-017 Rate Limits und wiederaufnehmbare Uploadfinalisierung](ADR-017-upload-rate-limits-und-statuscontroller.md)
 - [ADR-018 Blob-SAS, getrennte Uploadbereiche und unveränderliche Videoversionen](ADR-018-sas-und-immutable-video-versions.md)
+- [ADR-019 Codec-Prüfung, Konvertierung und adaptives Streaming (Entwurf)](ADR-019-konvertierung-und-adaptives-streaming.md)
 
 Bericht zur Umsetzung und den nicht gemessenen Abnahmekriterien: [HTTP-429-Optimierungsbericht](../HTTP_429_OPTIMIZATION_REPORT.md).
 Storage-Sicherheitsentscheidung und Abnahmegrenzen: [SAS-Umsetzungsbericht](../SAS_SECURITY_IMPLEMENTATION_REPORT.md).
