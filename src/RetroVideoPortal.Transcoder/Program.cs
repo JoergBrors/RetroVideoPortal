@@ -2,29 +2,32 @@ using System.Diagnostics;
 using System.Text;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Configuration;
+using RetroVideoPortal.Infrastructure.Security;
 using RetroVideoPortal.Infrastructure.Storage;
 
-// Lokaler HLS-Konverter: liest fertige MP4-Versionen und legt je Film einen privaten Container an.
-// Arbeitet ausschließlich mit einer Connection-String-Verbindung (Azurite); Azure ist nicht freigegeben.
+// HLS-Konverter: liest fertige MP4-Versionen und legt je Film einen privaten Container an.
+// Er folgt dem im Portal gewählten Speichermodus (Datenverzeichnis des Portals, nur lesend).
 var connection = Environment.GetEnvironmentVariable("Storage__ConnectionString") ?? "UseDevelopmentStorage=true";
-if (!connection.Contains("UseDevelopmentStorage=true", StringComparison.OrdinalIgnoreCase))
-{
-    Console.Error.WriteLine("Der Konverter ist nur für den lokalen Entwicklungsspeicher freigegeben.");
-    return 1;
-}
+var dataDirectory = Environment.GetEnvironmentVariable("DataDirectory") ?? "/data";
+var azureAllowed = bool.TryParse(Environment.GetEnvironmentVariable("Hls__AzureEnabled"), out var allow) && allow;
 var sourceContainerName = Environment.GetEnvironmentVariable("Storage__Containers__Finalized") ?? "videos-private";
 var interval = TimeSpan.FromSeconds(int.TryParse(Environment.GetEnvironmentVariable("Hls__IntervalSeconds"), out var s) ? Math.Max(10, s) : 30);
 var timeout = TimeSpan.FromMinutes(int.TryParse(Environment.GetEnvironmentVariable("Hls__TimeoutMinutes"), out var m) ? Math.Max(5, m) : 180);
-var service = new BlobServiceClient(connection, new BlobClientOptions(BlobClientOptions.ServiceVersion.V2025_11_05));
-var source = service.GetBlobContainerClient(sourceContainerName);
 
 while (true)
 {
     try
     {
+        // Je Durchlauf neu gelesen, damit ein Umschalten im Portal ohne Neustart gilt.
+        var service = CreateService();
+        if (service is null) { await Task.Delay(interval); continue; }
+        var source = service.GetBlobContainerClient(sourceContainerName);
+        // Ohne Quellcontainer wird nichts gelöscht.
+        if (!await source.ExistsAsync()) { await Task.Delay(interval); continue; }
         var wanted = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (await source.ExistsAsync())
-            await foreach (var blob in source.GetBlobsAsync())
+        await foreach (var blob in source.GetBlobsAsync())
                 if (blob.Name.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)) wanted[HlsLayout.ContainerFor(blob.Name)] = blob.Name;
 
         // Gelöschte Videos: nur selbst erzeugte Container (Präfix und Kennzeichnung) entfernen.
@@ -46,6 +49,22 @@ while (true)
     }
     catch (Exception e) { Console.Error.WriteLine($"Hls.ScanFailed {e.GetType().Name}"); }
     await Task.Delay(interval);
+}
+
+BlobServiceClient? CreateService()
+{
+    var configuration = new ConfigurationBuilder()
+        .AddInMemoryCollection(new Dictionary<string, string?> { ["DataDirectory"] = dataDirectory })
+        .AddJsonFile(Path.Combine(dataDirectory, "admin-settings.json"), optional: true, reloadOnChange: false)
+        .Build();
+    var options = new BlobClientOptions(BlobClientOptions.ServiceVersion.V2025_11_05);
+    if (!string.Equals(configuration["Storage:AuthMode"], "Entra", StringComparison.OrdinalIgnoreCase))
+        return new BlobServiceClient(connection, options);
+    if (!azureAllowed || configuration["Storage:BlobEndpoint"] is not { Length: > 0 } endpoint) return null;
+    // Dieselben Schlüssel und derselbe Anwendungsname wie im Portal, um das Zertifikat zu entschlüsseln.
+    var protection = DataProtectionProvider.Create(new DirectoryInfo(Path.Combine(dataDirectory, "protection-keys")),
+        builder => builder.SetApplicationName("retroVideoPortal"));
+    return new BlobServiceClient(new Uri(endpoint), new AzureStorageIdentityService(configuration, protection).CreateCredential(), options);
 }
 
 async Task ConvertAsync(BlobClient input, BlobContainerClient target, string name)

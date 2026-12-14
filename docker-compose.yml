@@ -93,9 +93,13 @@ services:
     environment:
       Storage__ConnectionString: UseDevelopmentStorage=true;DevelopmentStorageProxyUri=http://azurite
       Storage__Containers__Finalized: ${STORAGE_FINALIZED_CONTAINER:-videos-private}
+      DataDirectory: /data
+      Hls__AzureEnabled: ${HLS_AZURE_ENABLED:-true}
       Hls__IntervalSeconds: ${HLS_INTERVAL_SECONDS:-30}
       Hls__TimeoutMinutes: ${HLS_TIMEOUT_MINUTES:-180}
     cpus: ${HLS_CPUS:-4}
+    volumes:
+      - portal-data:/data:ro
     mem_limit: ${HLS_MEMORY:-3g}
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

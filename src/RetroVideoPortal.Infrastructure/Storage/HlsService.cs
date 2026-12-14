@@ -5,11 +5,10 @@ namespace RetroVideoPortal.Infrastructure.Storage;
 
 public enum HlsState { Disabled, Pending, Ready, Failed }
 
-/// <summary>Lesezugriff des Portals auf die HLS-Ablage. Derzeit nur für den lokalen Storage.</summary>
+/// <summary>Lesezugriff des Portals auf die HLS-Ablage im gewählten Storage.</summary>
 public sealed class HlsService(BlobVideoStorage blobs, IConfiguration configuration)
 {
-    public bool Enabled { get; } = configuration.GetValue("Hls:Enabled", false) &&
-        !string.Equals(configuration["Storage:AuthMode"], "Entra", StringComparison.OrdinalIgnoreCase);
+    public bool Enabled { get; } = configuration.GetValue("Hls:Enabled", false);
 
     public async Task<HlsState> GetStateAsync(string videoBlobName, CancellationToken ct = default)
     {
@@ -36,7 +35,7 @@ public sealed class HlsService(BlobVideoStorage blobs, IConfiguration configurat
             var lifetime = TimeSpan.FromTicks(Math.Min((HlsLayout.Duration(text) * 1.5 + TimeSpan.FromMinutes(15)).Ticks, TimeSpan.FromHours(6).Ticks));
             var expires = new[] { now + lifetime, shareExpiresUtc }.Min();
             if (expires <= now) return null;
-            return HlsLayout.SignVariant(text, path[..path.IndexOf('/')], blobs.CreateContainerReadSas(name, expires));
+            return HlsLayout.SignVariant(text, path[..path.IndexOf('/')], await blobs.CreateContainerReadSasAsync(name, expires, ct));
         }
         catch (RequestFailedException e) when (e.Status == 404) { return null; }
     }

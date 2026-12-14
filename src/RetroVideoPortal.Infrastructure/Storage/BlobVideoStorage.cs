@@ -379,11 +379,11 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
 
     public BlobContainerClient GetContainer(string name) => service.GetBlobContainerClient(name);
 
-    /// <summary>Nur-Lese-SAS für genau einen HLS-Container (kein Auflisten). Nur für Connection-String-Storage.</summary>
-    public Uri CreateContainerReadSas(string containerName, DateTimeOffset expiresUtc)
+    /// <summary>Nur-Lese-SAS für genau einen HLS-Container (kein Auflisten); in Azure als User-Delegation-SAS.</summary>
+    public async Task<Uri> CreateContainerReadSasAsync(string containerName, DateTimeOffset expiresUtc, CancellationToken ct = default)
     {
-        if (_useEntra || !containerName.StartsWith(HlsLayout.ContainerPrefix, StringComparison.Ordinal))
-            throw new InvalidOperationException("Container-SAS ist nur für lokale HLS-Container vorgesehen.");
+        if (!containerName.StartsWith(HlsLayout.ContainerPrefix, StringComparison.Ordinal))
+            throw new InvalidOperationException("Container-SAS ist nur für HLS-Container vorgesehen.");
         var sas = new BlobSasBuilder
         {
             BlobContainerName = containerName, Resource = "c",
@@ -391,7 +391,10 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
             Protocol = _requireHttps ? SasProtocol.Https : SasProtocol.HttpsAndHttp
         };
         sas.SetPermissions(BlobContainerSasPermissions.Read);
-        return ToBrowserUri(service.GetBlobContainerClient(containerName).GenerateSasUri(sas));
+        var container = service.GetBlobContainerClient(containerName);
+        if (!_useEntra) return ToBrowserUri(container.GenerateSasUri(sas));
+        var key = (await service.GetUserDelegationKeyAsync(sas.StartsOn, sas.ExpiresOn, ct)).Value;
+        return ToBrowserUri(container.GenerateUserDelegationSasUri(sas, key));
     }
 
     public BlobClient GetVideoClient(string blobName) => VideoBlob(blobName);
