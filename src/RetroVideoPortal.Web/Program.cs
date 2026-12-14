@@ -1,3 +1,5 @@
+using RetroVideoPortal.Infrastructure.Workers;
+using RetroVideoPortal.Web;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json.Serialization;
@@ -60,6 +62,13 @@ builder.Services.AddSingleton<TablePortalStore>();
 builder.Services.AddSingleton<IPortalStore>(sp => sp.GetRequiredService<TablePortalStore>());
 builder.Services.AddSingleton<BlobVideoStorage>();
 builder.Services.AddSingleton<HlsService>();
+// Worker-API (Paket P1): Jobwarteschlange und Maschinenidentitäten in der Table-Infrastruktur.
+var workerApiEnabled = builder.Configuration.GetValue("Workers:ApiEnabled", false);
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<IDocumentStore<TranscodeJob>>(sp => new TableDocumentStore<TranscodeJob>(sp.GetRequiredService<TableServiceClient>(), "TranscodeJobs"));
+builder.Services.AddSingleton<IDocumentStore<WorkerRecord>>(sp => new TableDocumentStore<WorkerRecord>(sp.GetRequiredService<TableServiceClient>(), "TranscodeWorkers"));
+builder.Services.AddSingleton<TranscodeJobQueue>();
+builder.Services.AddSingleton<WorkerRegistry>();
 builder.Services.AddScoped<UploadCoordinator>();
 builder.Services.AddSingleton<IPortalMailSender, SmtpPortalMailSender>();
 builder.Services.AddSingleton(sp => new PortalSecrets(sp.GetRequiredService<IConfiguration>(), builder.Environment.ContentRootPath));
@@ -300,6 +309,7 @@ app.MapHealthChecks("/health", new HealthCheckOptions
     }
 });
 app.MapRazorPages();
+if (workerApiEnabled) app.MapWorkerApi(allowHttp: app.Environment.IsDevelopment());
 
 // Gemeinsame Uploader-API: Uploader-Rolle, aktiver Benutzer und (für schreibende Methoden)
 // CSRF-Prüfung gelten einheitlich für alle Endpunkte der Gruppen. Rate-Limit-Policies bleiben

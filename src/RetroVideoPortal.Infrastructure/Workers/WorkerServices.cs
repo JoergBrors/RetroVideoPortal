@@ -1,0 +1,121 @@
+using System.Security.Cryptography;
+using System.Text;
+using RetroVideoPortal.Core;
+
+namespace RetroVideoPortal.Infrastructure.Workers;
+
+public sealed record RegistrationTicket(string WorkerId, string Code, DateTimeOffset ExpiresUtc);
+public sealed record WorkerCredential(string WorkerId, string Secret);
+
+/// <summary>Registrierung mit Einmalcode und individuellen Schlüsseln. Klartextwerte werden nie gespeichert.</summary>
+public sealed class WorkerRegistry(IDocumentStore<WorkerRecord> store, TimeProvider time)
+{
+    private static string NewSecret() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    // Code und Schlüssel sind zufällige 256-Bit-Werte; ein schneller Hash genügt.
+    private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+    private static bool Matches(string hash, string value) =>
+        hash.Length > 0 && CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(hash), Encoding.ASCII.GetBytes(Hash(value)));
+
+    public async Task<RegistrationTicket> CreateAsync(string name, TimeSpan validFor, CancellationToken ct = default)
+    {
+        name = (name ?? "").Trim();
+        if (name.Length is < 1 or > 60) throw new InvalidDataException("Der Workername muss 1 bis 60 Zeichen lang sein.");
+        var id = Guid.NewGuid().ToString("N");
+        var code = NewSecret();
+        var now = time.GetUtcNow();
+        await store.AddAsync(id, new WorkerRecord(id, name, now, Hash(code), now + validFor), ct);
+        return new(id, code, now + validFor);
+    }
+
+    /// <summary>Verbraucht den Code atomar; ein zweiter Versuch schlägt fehl.</summary>
+    public async Task<WorkerCredential?> RegisterAsync(string workerId, string code, CancellationToken ct = default)
+    {
+        if (!IsId(workerId) || string.IsNullOrEmpty(code)) return null;
+        var found = await store.GetAsync(workerId, ct);
+        if (found is null || found.Value.Revoked || found.Value.RegistrationExpiresUtc <= time.GetUtcNow() || !Matches(found.Value.RegistrationCodeHash, code))
+            return null;
+        var secret = NewSecret();
+        var updated = found.Value with { RegistrationCodeHash = "", RegistrationExpiresUtc = null, SecretHash = Hash(secret) };
+        return await store.TryUpdateAsync(workerId, updated, found.ETag, ct) ? new(workerId, secret) : null;
+    }
+
+    /// <summary>Bei jedem Aufruf neu gelesen: Widerruf und Sperre wirken sofort.</summary>
+    public async Task<WorkerRecord?> AuthenticateAsync(string workerId, string secret, CancellationToken ct = default)
+    {
+        if (!IsId(workerId) || string.IsNullOrEmpty(secret)) return null;
+        var worker = (await store.GetAsync(workerId, ct))?.Value;
+        return worker is { Revoked: false, Enabled: true } && Matches(worker.SecretHash, secret) ? worker : null;
+    }
+
+    public Task<bool> RevokeAsync(string workerId, CancellationToken ct = default) =>
+        ChangeAsync(workerId, x => x with { Revoked = true, SecretHash = "", RegistrationCodeHash = "" }, ct);
+
+    public Task<bool> HeartbeatAsync(string workerId, string platform, string version, string encoders, CancellationToken ct = default) =>
+        ChangeAsync(workerId, x => x with { Platform = Cut(platform), Version = Cut(version), Encoders = Cut(encoders), LastHeartbeatUtc = time.GetUtcNow() }, ct);
+
+    public async Task<bool> ChangeAsync(string workerId, Func<WorkerRecord, WorkerRecord> change, CancellationToken ct = default)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var found = await store.GetAsync(workerId, ct);
+            if (found is null) return false;
+            if (await store.TryUpdateAsync(workerId, change(found.Value), found.ETag, ct)) return true;
+        }
+        return false;
+    }
+
+    private static string Cut(string? value) => value is null ? "" : value.Length > 200 ? value[..200] : value;
+    private static bool IsId(string value) => value is { Length: 32 } && value.All(Uri.IsHexDigit);
+}
+
+/// <summary>Zentrale Warteschlange. Gleichzeitige Übernahmen entscheidet das ETag.</summary>
+public sealed class TranscodeJobQueue(IDocumentStore<TranscodeJob> store, TimeProvider time)
+{
+    public static readonly TimeSpan Lease = TimeSpan.FromSeconds(90);
+    public const int MaxAttempts = 5;
+
+    /// <summary>Je Quellversion (Blob und ETag) entsteht höchstens ein Job.</summary>
+    public async Task<TranscodeJob> EnqueueAsync(string videoVersionId, string ownerId, string sourceBlob, string sourceETag,
+        string storageIdentity, CancellationToken ct = default)
+    {
+        var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{storageIdentity}\n{sourceBlob}\n{sourceETag}")))[..32].ToLowerInvariant();
+        if (await store.GetAsync(id, ct) is { } existing) return existing.Value;
+        var job = new TranscodeJob(id, videoVersionId, ownerId, sourceBlob, sourceETag, storageIdentity, time.GetUtcNow());
+        await store.AddAsync(id, job, ct);
+        return job;
+    }
+
+    public async Task<TranscodeJob?> ClaimAsync(string workerId, string storageIdentity, CancellationToken ct = default)
+    {
+        var now = time.GetUtcNow();
+        var candidates = (await store.ListAsync(ct))
+            .Where(x => x.Value.StorageIdentity == storageIdentity && x.Value.IsClaimable(now))
+            .OrderByDescending(x => x.Value.Priority).ThenBy(x => x.Value.CreatedUtc);
+        foreach (var candidate in candidates)
+        {
+            var next = TranscodeJobTransitions.Claim(candidate.Value, workerId, now, Lease, MaxAttempts);
+            if (next is null || !await store.TryUpdateAsync(next.JobId, next, candidate.ETag, ct)) continue;
+            if (next.State == TranscodeJobState.Assigned) return next;
+        }
+        return null;
+    }
+
+    public Task<TranscodeJob?> ReportAsync(string jobId, string workerId, long token, string stage, int progress, CancellationToken ct = default) =>
+        ApplyAsync(jobId, job => TranscodeJobTransitions.Report(job, workerId, token, time.GetUtcNow(), Lease, stage, progress), ct);
+    public Task<TranscodeJob?> CompleteAsync(string jobId, string workerId, long token, CancellationToken ct = default) =>
+        ApplyAsync(jobId, job => TranscodeJobTransitions.Complete(job, workerId, token, time.GetUtcNow()), ct);
+    public Task<TranscodeJob?> FailAsync(string jobId, string workerId, long token, string error, bool retry, CancellationToken ct = default) =>
+        ApplyAsync(jobId, job => TranscodeJobTransitions.Fail(job, workerId, token, time.GetUtcNow(), error, retry, MaxAttempts), ct);
+
+    private async Task<TranscodeJob?> ApplyAsync(string jobId, Func<TranscodeJob, TranscodeJob?> change, CancellationToken ct)
+    {
+        if (jobId is not { Length: 32 } || !jobId.All(Uri.IsHexDigit)) return null;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var found = await store.GetAsync(jobId, ct);
+            if (found is null || change(found.Value) is not { } next) return null;
+            if (await store.TryUpdateAsync(jobId, next, found.ETag, ct)) return next;
+        }
+        return null;
+    }
+}
