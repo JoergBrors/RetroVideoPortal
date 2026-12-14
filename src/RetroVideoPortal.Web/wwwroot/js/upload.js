@@ -405,10 +405,18 @@
         const queue = Array.from({ length: total }, (_, i) => i).filter(i => !completed.has(blockId(i)));
         let next = 0; let firstError = null;
         async function worker() {
-            while (!paused && !cancelled && next < queue.length) {
+            // Nach dem ersten endgültigen Fehler keine weiteren Blöcke mehr senden.
+            while (!paused && !cancelled && !firstError && next < queue.length) {
                 const index = queue[next++];
                 try { await putBlockWithRetry(index); completed.add(blockId(index)); updateProgress(); }
-                catch (error) { if (!paused && !cancelled) firstError ||= error; }
+                catch (error) {
+                    if (!paused && !cancelled && !firstError) {
+                        firstError = error.status === 403
+                            ? new Error('Der Blob Storage lehnt den Upload ab (403). Die Speicherkonfiguration im Adminbereich prüfen: Endpunkt und Speichermodus müssen zum selben Speicher gehören.')
+                            : error;
+                        for (const xhr of active.keys()) xhr.abort();
+                    }
+                }
             }
         }
         await Promise.all(Array.from({ length: settings.parallelism }, worker));

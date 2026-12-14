@@ -1,5 +1,10 @@
 # Changelog
 
+## Unveröffentlicht — Uploadfehler bei gemischter Speicherkonfiguration
+
+- Azure-Endpunkt bei lokal signierter SAS wird mit verständlicher Meldung abgelehnt, statt unbrauchbare Upload-Links auszugeben.
+- Nach dem ersten endgültigen Blockfehler stoppt der Browser alle Uploads; vorher wurden alle restlichen Blöcke weiter gesendet.
+
 ## Unveröffentlicht — Bildbeschreibung per OpenAI Batch API
 
 - Videos lassen sich beim Upload für eine gebündelte Beschreibung einreihen (halber Preis, bis 24 h). Ergebnis in der Videobibliothek, Übernahme erst nach Klick. Keine automatische Wiederholung bei unklarer Einreichung.

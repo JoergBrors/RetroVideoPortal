@@ -380,8 +380,17 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
     {
         if (string.IsNullOrWhiteSpace(_publicBlobEndpoint)) return signed;
         var browserEndpoint = new Uri(_publicBlobEndpoint);
+        // Eine SAS gilt nur für den Speicher, der sie signiert hat. Ein Azure-Endpunkt vor einer lokal
+        // signierten SAS (oder umgekehrt ein Loopback-Endpunkt vor einer Azure-SAS) wäre immer ungültig.
+        if (IsAzureBlobHost(browserEndpoint) && !IsAzureBlobHost(signed))
+        {
+            logger.LogError("Storage.EndpointMismatch PublicHost {PublicHost} SigningHost {SigningHost}", browserEndpoint.Host, signed.Host);
+            throw new InvalidOperationException("Speicherkonfiguration widersprüchlich: Der öffentliche Blob-Endpunkt zeigt auf Azure, das Portal nutzt aber den lokalen Storage. Im Adminbereich entweder auf Azure-Storage umschalten oder den lokalen Endpunkt eintragen.");
+        }
+        if (IsAzureBlobHost(signed) && browserEndpoint.IsLoopback) return signed;
         return new UriBuilder(signed) { Scheme = browserEndpoint.Scheme, Host = browserEndpoint.Host, Port = browserEndpoint.Port }.Uri;
     }
+    private static bool IsAzureBlobHost(Uri uri) => uri.Host.Contains(".blob.core.", StringComparison.OrdinalIgnoreCase);
     private BlockBlobClient TempBlob(string name) => service.GetBlobContainerClient(_temporaryContainer).GetBlockBlobClient(name);
     private BlobClient VideoBlob(string name) => service.GetBlobContainerClient(_videoContainer).GetBlobClient(name);
 

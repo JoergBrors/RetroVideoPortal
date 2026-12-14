@@ -86,6 +86,16 @@ public sealed class BlobVideoStorageSasTests
         _ = await storage.CreateDownloadSasAsync("id/version-001.mp4", expiry, _ => { });
     }
 
+    [Fact]
+    public async Task AzurePublicEndpointWithLocalSigningIsRejectedInsteadOfIssuingAnUnusableSas()
+    {
+        var storage = CreateStorage(extra: new() { ["Storage:PublicBlobEndpoint"] = "https://account.blob.core.windows.net/" });
+        var now = DateTimeOffset.UtcNow;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => storage.CreateWriteSasAsync("id/source.mp4", now, now, _ => { }));
+        var local = CreateStorage(extra: new() { ["Storage:PublicBlobEndpoint"] = "http://localhost:11000" });
+        Assert.Equal(11000, (await local.CreateWriteSasAsync("id/source.mp4", now, now, _ => { })).Port);
+    }
+
     private static BlobVideoStorage CreateStorage(int uploadMinutes = 30, int maxMinutes = 120, bool https = true, Dictionary<string, string?>? extra = null)
     {
         var values = new Dictionary<string, string?>
