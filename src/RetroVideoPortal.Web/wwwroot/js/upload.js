@@ -98,10 +98,10 @@
     }
     function chooseFile(list, fromDrop = false) {
         const candidate = list?.[0]; if (!candidate) return;
-        if (!candidate.name.toLowerCase().endsWith('.mp4')) {
+        if (!/\.(mp4|wmv)$/i.test(candidate.name)) {
             file = null;
             if (fromDrop) fileInput.value = '';
-            setStatus('Nur Dateien mit MP4-Endung sind zulässig. MOV/QuickTime wird nicht umgedeutet.', true);
+            setStatus('Nur Dateien mit MP4- oder WMV-Endung sind zulässig.', true);
             return;
         }
         if (fromDrop) {
@@ -235,7 +235,7 @@
         return new Promise((resolve, reject) => {
             const xhr = new XMLHttpRequest(); const target = new URL(url);
             target.searchParams.set('comp', 'blocklist'); target.searchParams.delete('blockid');
-            xhr.open('PUT', target); xhr.timeout = settings.uploadTimeoutMs || 120000; xhr.setRequestHeader('x-ms-version', '2022-11-02'); xhr.setRequestHeader('Content-Type', 'application/xml'); xhr.setRequestHeader('x-ms-blob-content-type', 'video/mp4');
+            xhr.open('PUT', target); xhr.timeout = settings.uploadTimeoutMs || 120000; xhr.setRequestHeader('x-ms-version', '2022-11-02'); xhr.setRequestHeader('Content-Type', 'application/xml'); xhr.setRequestHeader('x-ms-blob-content-type', /\.wmv$/i.test(file.name) ? 'video/x-ms-wmv' : 'video/mp4');
             xhr.onload = () => {
                 if (xhr.status >= 200 && xhr.status < 300) resolve();
                 else {

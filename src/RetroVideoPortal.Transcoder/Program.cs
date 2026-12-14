@@ -16,6 +16,9 @@ var sourceContainerName = Environment.GetEnvironmentVariable("Storage__Container
 var interval = TimeSpan.FromSeconds(int.TryParse(Environment.GetEnvironmentVariable("Hls__IntervalSeconds"), out var s) ? Math.Max(10, s) : 30);
 var timeout = TimeSpan.FromMinutes(int.TryParse(Environment.GetEnvironmentVariable("Hls__TimeoutMinutes"), out var m) ? Math.Max(5, m) : 180);
 
+// WMV zuerst schnell abspielbar machen; das läuft neben den länger dauernden Qualitätsstufen.
+_ = Task.Run(QuickCopyLoopAsync);
+
 while (true)
 {
     try
@@ -28,7 +31,7 @@ while (true)
         if (!await source.ExistsAsync()) { await Task.Delay(interval); continue; }
         var wanted = new Dictionary<string, string>(StringComparer.Ordinal);
         await foreach (var blob in source.GetBlobsAsync())
-                if (blob.Name.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)) wanted[HlsLayout.ContainerFor(blob.Name)] = blob.Name;
+                if (blob.Name.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) || MediaFormats.IsWmv(blob.Name)) wanted[HlsLayout.ContainerFor(blob.Name)] = blob.Name;
 
         // Gelöschte Videos: nur selbst erzeugte Container (Präfix und Kennzeichnung) entfernen.
         await foreach (var item in service.GetBlobContainersAsync(BlobContainerTraits.Metadata, BlobContainerStates.None, HlsLayout.ContainerPrefix))
@@ -40,15 +43,79 @@ while (true)
 
         foreach (var (name, blobName) in wanted)
         {
-            var target = service.GetBlobContainerClient(name);
-            await target.CreateIfNotExistsAsync(PublicAccessType.None,
-                new Dictionary<string, string> { [HlsLayout.SourceMetadata] = Convert.ToHexString(Encoding.UTF8.GetBytes(blobName)) });
+            var target = await EnsureContainerAsync(service, name, blobName);
+            // Bei WMV erst die schnelle MP4 abwarten.
+            if (MediaFormats.IsWmv(blobName) && !await target.GetBlobClient(MediaFormats.PlayableCopy).ExistsAsync()) continue;
             if (await target.GetBlobClient(HlsLayout.MasterPlaylist).ExistsAsync() || await target.GetBlobClient(HlsLayout.FailedMarker).ExistsAsync()) continue;
-            await ConvertAsync(source.GetBlobClient(blobName), target, name);
+            await ConvertAsync(source.GetBlobClient(blobName), source, target, name);
         }
     }
     catch (Exception e) { Console.Error.WriteLine($"Hls.ScanFailed {e.GetType().Name}"); }
     await Task.Delay(interval);
+}
+
+async Task QuickCopyLoopAsync()
+{
+    while (true)
+    {
+        try
+        {
+            var service = CreateService();
+            var source = service?.GetBlobContainerClient(sourceContainerName);
+            if (source is not null && await source.ExistsAsync())
+                await foreach (var blob in source.GetBlobsAsync())
+                {
+                    if (!MediaFormats.IsWmv(blob.Name)) continue;
+                    var target = await EnsureContainerAsync(service!, HlsLayout.ContainerFor(blob.Name), blob.Name);
+                    if (await target.GetBlobClient(MediaFormats.PlayableCopy).ExistsAsync() || await target.GetBlobClient(HlsLayout.FailedMarker).ExistsAsync()) continue;
+                    await QuickCopyAsync(source.GetBlobClient(blob.Name), source, target);
+                }
+        }
+        catch (Exception e) { Console.Error.WriteLine($"Mp4.ScanFailed {e.GetType().Name}"); }
+        await Task.Delay(interval);
+    }
+}
+
+async Task QuickCopyAsync(BlobClient input, BlobContainerClient source, BlobContainerClient target)
+{
+    var work = Directory.CreateTempSubdirectory("mp4-");
+    var started = Stopwatch.GetTimestamp();
+    try
+    {
+        using var limit = new CancellationTokenSource(timeout);
+        var file = Path.Combine(work.FullName, "source.wmv");
+        await input.DownloadToAsync(file, limit.Token);
+        var copy = Path.Combine(work.FullName, MediaFormats.PlayableCopy);
+        // "ultrafast": größte Geschwindigkeit, dafür größere Datei. Ungerade Maße werden für H.264 abgerundet.
+        await RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-i", file, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart", copy], limit.Token);
+        var image = Path.Combine(work.FullName, "thumb.jpg");
+        await RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-i", file, "-vf", "thumbnail,scale=320:-2", "-frames:v", "1", image], limit.Token);
+        var thumbnail = source.GetBlobClient(VideoThumbnails.BlobNameFor(input.Name));
+        var bytes = await File.ReadAllBytesAsync(image, limit.Token);
+        if (VideoThumbnails.IsJpeg(bytes) && !await thumbnail.ExistsAsync(limit.Token))
+            await thumbnail.UploadAsync(BinaryData.FromBytes(bytes), new BlobUploadOptions { HttpHeaders = new BlobHttpHeaders { ContentType = "image/jpeg" } }, limit.Token);
+        await target.GetBlobClient(MediaFormats.PlayableCopy).UploadAsync(copy, new BlobUploadOptions { HttpHeaders = new BlobHttpHeaders { ContentType = "video/mp4" } }, limit.Token);
+        Console.WriteLine($"Mp4.Ready {target.Name} Seconds {Stopwatch.GetElapsedTime(started).TotalSeconds:F0}");
+    }
+    catch (Exception e) { await MarkFailedAsync(target, e); }
+    finally { work.Delete(recursive: true); }
+}
+
+async Task<BlobContainerClient> EnsureContainerAsync(BlobServiceClient service, string name, string blobName)
+{
+    var target = service.GetBlobContainerClient(name);
+    await target.CreateIfNotExistsAsync(PublicAccessType.None,
+        new Dictionary<string, string> { [HlsLayout.SourceMetadata] = Convert.ToHexString(Encoding.UTF8.GetBytes(blobName)) });
+    return target;
+}
+
+// Markieren, damit eine defekte Datei nicht endlos neu versucht wird. Speicherfehler werden wiederholt.
+static async Task MarkFailedAsync(BlobContainerClient target, Exception e)
+{
+    Console.Error.WriteLine($"Hls.Failed {target.Name} {e.GetType().Name} {(e is InvalidDataException ? e.Message : "")}");
+    if (e is InvalidDataException or FormatException or IndexOutOfRangeException or OperationCanceledException)
+        await UploadAsync(target, HlsLayout.FailedMarker, Encoding.UTF8.GetBytes(e.GetType().Name), CancellationToken.None);
 }
 
 BlobServiceClient? CreateService()
@@ -67,14 +134,14 @@ BlobServiceClient? CreateService()
     return new BlobServiceClient(new Uri(endpoint), new AzureStorageIdentityService(configuration, protection).CreateCredential(), options);
 }
 
-async Task ConvertAsync(BlobClient input, BlobContainerClient target, string name)
+async Task ConvertAsync(BlobClient input, BlobContainerClient source, BlobContainerClient target, string name)
 {
     var work = Directory.CreateTempSubdirectory("hls-");
     var started = Stopwatch.GetTimestamp();
     try
     {
         using var limit = new CancellationTokenSource(timeout);
-        var file = Path.Combine(work.FullName, "source.mp4");
+        var file = Path.Combine(work.FullName, "source" + MediaFormats.Extension(input.Name));
         await input.DownloadToAsync(file, limit.Token);
         var probe = (await RunAsync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", file], limit.Token)).Trim().Split(',');
         var (width, height) = (int.Parse(probe[0]), int.Parse(probe[1]));
@@ -100,18 +167,12 @@ async Task ConvertAsync(BlobClient input, BlobContainerClient target, string nam
             master.Append($"#EXT-X-STREAM-INF:BANDWIDTH={(kbit * 11 / 10 + 128) * 1000},RESOLUTION={(int)Math.Round(width * factor / 2) * 2}x{(int)Math.Round(height * factor / 2) * 2}\nr{size}/index.m3u8\n");
         }
         foreach (var path in Directory.EnumerateFiles(work.FullName, "*", SearchOption.AllDirectories).Where(path => path != file))
-            await UploadAsync(target, Path.GetRelativePath(work.FullName, path).Replace('\\', '/'), await File.ReadAllBytesAsync(path, limit.Token), limit.Token);
+                await UploadAsync(target, Path.GetRelativePath(work.FullName, path).Replace('\\', '/'), await File.ReadAllBytesAsync(path, limit.Token), limit.Token);
         // Zuletzt, erst jetzt gilt der Film als bereit.
         await UploadAsync(target, HlsLayout.MasterPlaylist, Encoding.UTF8.GetBytes(master.ToString()), limit.Token);
         Console.WriteLine($"Hls.Ready {name} Rungs {rungs.Count} Seconds {Stopwatch.GetElapsedTime(started).TotalSeconds:F0}");
     }
-    catch (Exception e)
-    {
-        Console.Error.WriteLine($"Hls.Failed {name} {e.GetType().Name} {(e is InvalidDataException ? e.Message : "")}");
-        // Markieren, damit eine defekte Datei nicht endlos neu versucht wird. Speicherfehler werden wiederholt.
-        if (e is InvalidDataException or FormatException or IndexOutOfRangeException or OperationCanceledException)
-            await UploadAsync(target, HlsLayout.FailedMarker, Encoding.UTF8.GetBytes(e.GetType().Name), CancellationToken.None);
-    }
+    catch (Exception e) { await MarkFailedAsync(target, e); }
     finally { work.Delete(recursive: true); }
 }
 

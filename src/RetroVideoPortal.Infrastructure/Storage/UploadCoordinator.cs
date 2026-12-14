@@ -19,8 +19,10 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
     public async Task<UploadStartResponse> StartAsync(string ownerId, UploadStartRequest request, CancellationToken ct)
     {
         var fileName = Path.GetFileName(request.FileName ?? "").Trim();
-        if (string.IsNullOrWhiteSpace(fileName) || !fileName.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Version 0.1 akzeptiert ausschließlich MP4-Dateien.");
+        if (string.IsNullOrWhiteSpace(fileName) || !(fileName.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) || MediaFormats.IsWmv(fileName)))
+            throw new InvalidDataException("Es sind nur MP4- und WMV-Dateien zulässig.");
+        if (MediaFormats.IsWmv(fileName) && !config.GetValue("Hls:Enabled", false))
+            throw new InvalidDataException("WMV braucht den Konverter; er ist in dieser Umgebung nicht aktiviert.");
         if (request.SizeBytes < 16)
             throw new InvalidDataException("Die Datei muss mindestens 16 Byte groß sein.");
         var title = (request.Title ?? "").Trim();
@@ -59,7 +61,7 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
             if (videoBytes + reserved + request.SizeBytes > _ownerQuota)
                 throw new InvalidDataException($"Das konfigurierte Speicherlimit für diesen Benutzer würde überschritten. Belegt: Videos {FormatQuota(videoBytes)}, nicht abgeschlossene Uploads {FormatQuota(reserved)}; ausgewählt {FormatQuota(request.SizeBytes)}; Kontingent {_ownerQuota / (1024d * 1024 * 1024):0.##} GiB. Unvollständige Uploads können Sie unten über „Upload-Cache leeren“ abbrechen und entfernen.");
             var id = Guid.NewGuid().ToString("N");
-            session = new UploadSessionRecord(id, ownerId, id + "/source.mp4", fileName, title,
+            session = new UploadSessionRecord(id, ownerId, id + "/source" + MediaFormats.Extension(fileName), fileName, title,
                 request.Description?.Trim() ?? "", request.SizeBytes, DateTimeOffset.UtcNow,
                 DateTimeOffset.UtcNow.AddHours(_sessionHours), UploadStatus.Uploading);
             await store.AddUploadSessionAsync(session, ct);
@@ -164,7 +166,7 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
             var videoId = session.Id;
             var legacyBlobName = session.TempBlobName.StartsWith(ownerId + "/", StringComparison.Ordinal)
                 ? ownerId + "/" + videoId + ".mp4"
-                : videoId + "/version-001.mp4";
+                : videoId + "/version-001" + MediaFormats.Extension(session.FileName);
             var finalBlobName = session.FinalizedBlobName.Length > 0 ? session.FinalizedBlobName : legacyBlobName;
             var verified = await blobs.ValidateAndPromoteAsync(uploadId, session.TempBlobName, finalBlobName, session.SizeBytes, async (sourceEtag, actualSize, token) =>
             {

@@ -24,7 +24,7 @@
         }</td><td>v@video.Version</td><td>@video.FileName</td><td>@Model.Size(video.SizeBytes)</td><td>@video.CreatedUtc.ToString("u")</td><td><code>@(video.ETag.Length > 16 ? video.ETag[..16] + "…" : video.ETag)</code><br /><span class="muted">@video.ContentType</span></td><td>@(video.Archived ? "Archiviert" : "Aktiv")
         @if (Model.Streaming.TryGetValue(video.Id, out var streaming))
         {
-            <br /><span class="muted">@(streaming == RetroVideoPortal.Infrastructure.Storage.HlsState.Ready ? "Adaptives Streaming bereit" : streaming == RetroVideoPortal.Infrastructure.Storage.HlsState.Failed ? "Konvertierung fehlgeschlagen (nur MP4)" : "Qualitätsstufen werden erstellt")</span>
+            <br /><span class="muted">@(streaming == RetroVideoPortal.Infrastructure.Storage.HlsState.Ready ? "Adaptives Streaming bereit" : streaming == RetroVideoPortal.Infrastructure.Storage.HlsState.Failed ? "Konvertierung fehlgeschlagen (nur MP4)" : Model.QuickCopies.Contains(video.Id) ? "Abspielbar, Qualitätsstufen werden erstellt" : "Wird konvertiert")</span>
         }
         @if (!video.Archived)
         {

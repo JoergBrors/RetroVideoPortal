@@ -15,12 +15,17 @@ public sealed class IndexModel(IPortalStore store, BlobVideoStorage blobs, Descr
     public IReadOnlyList<VideoVersion> Videos { get; private set; } = [];
     public IReadOnlyDictionary<string, DescriptionJobView> Descriptions { get; private set; } = new Dictionary<string, DescriptionJobView>();
     public Dictionary<string, HlsState> Streaming { get; } = [];
+    public HashSet<string> QuickCopies { get; } = [];
     public async Task OnGetAsync()
     {
         var owner = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
         Videos = await store.ListVideosAsync(owner, includeArchived: true);
         if (hls.Enabled)
-            foreach (var video in Videos) Streaming[video.Id] = await hls.GetStateAsync(video.BlobName, HttpContext.RequestAborted);
+            foreach (var video in Videos)
+            {
+                Streaming[video.Id] = await hls.GetStateAsync(video.BlobName, HttpContext.RequestAborted);
+                if (RetroVideoPortal.Infrastructure.Storage.MediaFormats.IsWmv(video.BlobName) && await hls.HasPlayableCopyAsync(video.BlobName, HttpContext.RequestAborted)) QuickCopies.Add(video.Id);
+            }
         Descriptions = (await batches.ListAsync(owner, HttpContext.RequestAborted)).ToDictionary(job => job.VideoId);
     }
     public async Task<IActionResult> OnPostApplyDescriptionAsync(string videoId, CancellationToken ct)

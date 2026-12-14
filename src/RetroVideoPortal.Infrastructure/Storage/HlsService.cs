@@ -18,6 +18,10 @@ public sealed class HlsService(BlobVideoStorage blobs, IConfiguration configurat
         return await container.GetBlobClient(HlsLayout.FailedMarker).ExistsAsync(ct) ? HlsState.Failed : HlsState.Pending;
     }
 
+    /// <summary>Ob die schnell erzeugte MP4 eines WMV-Films schon abspielbar ist.</summary>
+    public async Task<bool> HasPlayableCopyAsync(string videoBlobName, CancellationToken ct = default) =>
+        Enabled && await blobs.GetContainer(HlsLayout.ContainerFor(videoBlobName)).GetBlobClient(MediaFormats.PlayableCopy).ExistsAsync(ct);
+
     /// <summary>
     /// Playlist für den Player. Die Container-SAS ist nur lesend, gilt für genau diesen Film und läuft
     /// nach Videolänge plus Reserve ab, spätestens mit der Freigabe. Ein Widerruf wirkt nicht rückwirkend auf sie.

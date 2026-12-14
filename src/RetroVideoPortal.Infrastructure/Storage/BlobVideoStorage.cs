@@ -194,10 +194,14 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
         var expiresUtc = new[] { now.AddMinutes(requestedLifetime - 1), shareExpiresUtc }.Min();
         if (expiresUtc <= now) throw new InvalidOperationException("Die Freigabe ist abgelaufen.");
         setExpiry(expiresUtc);
+        // WMV kann kein Browser abspielen: Wiedergabe nutzt die MP4-Kopie des Konverters, Download das Original.
+        var containerName = _videoContainer;
+        var blobName = videoBlobName;
+        if (!download && MediaFormats.IsWmv(videoBlobName)) (containerName, blobName) = (HlsLayout.ContainerFor(videoBlobName), MediaFormats.PlayableCopy);
         var sas = new BlobSasBuilder
         {
-            BlobContainerName = _videoContainer,
-            BlobName = videoBlobName,
+            BlobContainerName = containerName,
+            BlobName = blobName,
             Resource = "b",
             StartsOn = now.AddMinutes(-1),
             ExpiresOn = expiresUtc,
@@ -205,7 +209,7 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
             ContentDisposition = download ? AttachmentDisposition(downloadFileName) : null
         };
         sas.SetPermissions(BlobSasPermissions.Read);
-        return ToBrowserUri(await GenerateSasUriAsync(VideoBlob(videoBlobName), sas, ct));
+        return ToBrowserUri(await GenerateSasUriAsync(service.GetBlobContainerClient(containerName).GetBlobClient(blobName), sas, ct));
     }
 
     public async Task<IReadOnlyList<string>> ListUncommittedBlockIdsAsync(string tempBlobName, CancellationToken ct = default)
@@ -241,12 +245,12 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
             else
             {
                 if (existing.ContentLength != expectedSize || existing.BlobType != BlobType.Block ||
-                    !string.Equals(existing.ContentType, "video/mp4", StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(existing.ContentType, MediaFormats.ContentType(finalBlobName), StringComparison.OrdinalIgnoreCase) ||
                     (existing.BlobCopyStatus is not null && existing.BlobCopyStatus != CopyStatus.Success))
                     throw new InvalidOperationException("Die vorhandene Zielversion passt nicht zu dieser Upload-Sitzung.");
                 var existingHeader = (await destination.DownloadContentAsync(
                     new BlobDownloadOptions { Range = new HttpRange(0, 64 * 1024) }, ct)).Value.Content.ToArray();
-                var existingBrand = Mp4BrandValidator.Validate(existingHeader);
+                var existingBrand = MediaFormats.Validate(finalBlobName, existingHeader);
                 var oldSourceEtag = existing.Metadata.TryGetValue("sourceetag", out var sourceEtag) ? sourceEtag : "";
                 if (onFinalizing is not null) await onFinalizing(oldSourceEtag, existing.ContentLength, ct);
                 logger.LogInformation("Upload.VerificationSucceeded ActualBytes {ActualBytes} ETag {ETag} ReusedExistingVersion {ReusedExistingVersion}",
@@ -262,12 +266,13 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
         if (expectedSize < 16) throw new InvalidDataException("Die Datei ist zu klein für einen gültigen MP4-Container.");
         if (properties.BlobType != BlobType.Block)
             throw new InvalidDataException("Der Upload ist kein Block-Blob.");
-        if (!string.Equals(properties.ContentType, "video/mp4", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Der Storage-Content-Type ist nicht video/mp4.");
+        var contentType = MediaFormats.ContentType(finalBlobName);
+        if (!string.Equals(properties.ContentType, contentType, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Der Storage-Content-Type ist nicht {contentType}.");
 
         // Verify a bounded byte range; the portal never downloads the full video.
         var header = (await source.DownloadContentAsync(new BlobDownloadOptions { Range = new HttpRange(0, 64 * 1024) }, ct)).Value.Content.ToArray();
-        var brand = Mp4BrandValidator.Validate(header);
+        var brand = MediaFormats.Validate(finalBlobName, header);
 
         if (onFinalizing is not null) await onFinalizing(properties.ETag.ToString(), properties.ContentLength, ct);
         var copyOperationId = "";
@@ -317,7 +322,7 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
                     }, token));
             await destination.CommitBlockListAsync(blockIds, new CommitBlockListOptions
             {
-                HttpHeaders = new BlobHttpHeaders { ContentType = "video/mp4" },
+                HttpHeaders = new BlobHttpHeaders { ContentType = contentType },
                 Conditions = new BlobRequestConditions { IfNoneMatch = ETag.All },
                 Metadata = new Dictionary<string, string> { ["sourceetag"] = properties.ETag.ToString() }
             }, ct);
@@ -328,7 +333,7 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
         var finalProperties = (await destination.GetPropertiesAsync(cancellationToken: ct)).Value;
         var sourceAfterCopy = (await source.GetPropertiesAsync(cancellationToken: ct)).Value;
         if (finalProperties.ContentLength != expectedSize || finalProperties.BlobType != BlobType.Block ||
-            sourceAfterCopy.ETag != properties.ETag || finalProperties.ContentType != "video/mp4" ||
+            sourceAfterCopy.ETag != properties.ETag || finalProperties.ContentType != contentType ||
             (wholeBlobCopy && finalProperties.CopyStatus != CopyStatus.Success))
         {
             await destination.DeleteIfExistsAsync(DeleteSnapshotsOption.None,

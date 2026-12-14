@@ -41,11 +41,16 @@ public sealed class AccessModel(ShareWorkflow workflow, PlaybackSessionService p
             {
                 try
                 {
+                    var state = await hls.GetStateAsync(video.BlobName, HttpContext.RequestAborted);
+                    if (MediaFormats.IsWmv(video.BlobName) && !await hls.HasPlayableCopyAsync(video.BlobName, HttpContext.RequestAborted))
+                        throw new InvalidOperationException(state == HlsState.Failed
+                            ? "Dieses WMV-Video konnte nicht konvertiert werden. Es steht nur als Download zur Verfügung."
+                            : "Dieses Video wird noch für die Wiedergabe konvertiert. Bitte später erneut öffnen.");
                     var created = await playback.StartAsync(Share, video, HttpContext.RequestAborted);
                     PlaybackSessionId = created.Session.Id;
                     PlaybackSasExpiresUtc = created.SasExpiresUtc;
                     ExternalPlayerUrl = created.SasUri.ToString();
-                    if (await hls.GetStateAsync(video.BlobName, HttpContext.RequestAborted) == HlsState.Ready)
+                    if (state == HlsState.Ready)
                         HlsUrl = $"/hls/{Share.Id}/{HlsLayout.MasterPlaylist}";
                 }
                 catch (InvalidOperationException e) { Notice = e.Message; }
