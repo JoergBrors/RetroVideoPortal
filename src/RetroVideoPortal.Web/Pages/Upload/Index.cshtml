@@ -27,6 +27,19 @@
         </div>
         <p class="muted">Auf Mobilgeräten hängt Kamera/Galerie vom Browser und Betriebssystem ab. Cloud-Auswahl nutzt den System-Dateidialog; es gibt keine direkte Cloud-Integration.</p>
     </div>
+    <section class="box" id="recordPanel" hidden>
+        <h2>Video aufnehmen</h2>
+        <p class="muted">Nimmt lokal im Browser als MP4 auf. Erst „Upload starten“ überträgt die Aufnahme, direkt in den privaten Storage. Die Aufnahme liegt bis dahin im Arbeitsspeicher des Browsers; längere Aufnahmen daher lieber mit der Kamera-App erstellen. Automatischer Stopp nach 60 Minuten.</p>
+        <video id="recordPreview" class="video-player" muted playsinline hidden aria-label="Aufnahmevorschau"></video>
+        <div class="upload-buttons actions">
+            <button type="button" id="recordCameraButton">Kamera + Mikrofon</button>
+            <button type="button" id="recordScreenButton">Bildschirm</button>
+            <button type="button" id="recordPauseButton" disabled>Pause</button>
+            <button type="button" id="recordStopButton" disabled>Aufnahme beenden</button>
+        </div>
+        <p id="recordStatus" class="muted" role="status" aria-live="polite"></p>
+        <p><a id="recordSaveLink" hidden>Aufnahme lokal speichern</a></p>
+    </section>
     <section class="box">
         <h2>Uploadstatus</h2>
         <p id="uploadStatus" class="message" role="status" aria-live="polite">Datei auswählen, dann Upload starten.</p>
@@ -53,5 +66,7 @@
     </form>
 </section>
 @section Scripts {
+    <script src="~/js/rvp-common.js" asp-append-version="true"></script>
+    <script src="~/js/rvp-recorder.js" asp-append-version="true"></script>
     <script src="~/js/upload.js" asp-append-version="true"></script>
 }

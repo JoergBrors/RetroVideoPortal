@@ -254,47 +254,51 @@ app.MapHealthChecks("/health", new HealthCheckOptions
 });
 app.MapRazorPages();
 
-app.MapPost("/api/uploads/start", async (HttpContext http, IAntiforgery antiforgery, UserManager<PortalUser> users,
-    UploadCoordinator uploads, UploadStartRequest request, CancellationToken ct) =>
+// Gemeinsame Upload-API: Uploader-Rolle, aktiver Benutzer und (für schreibende Methoden)
+// CSRF-Prüfung gelten einheitlich für alle Endpunkte der Gruppe. Rate-Limit-Policies bleiben
+// bewusst pro Endpunkt getrennt (Start, SAS, Fortschritt, Status, Finalisierung).
+var uploadApi = app.MapGroup("/api/uploads")
+    .RequireAuthorization("Uploader")
+    .AddEndpointFilter(async (EndpointFilterInvocationContext context, EndpointFilterDelegate next) =>
+    {
+        var http = context.HttpContext;
+        if (!await IsUploaderAsync(http, http.RequestServices.GetRequiredService<UserManager<PortalUser>>()))
+            return (object?)Results.Forbid();
+        if (!HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method) &&
+            !await ValidateAntiforgeryAsync(http, http.RequestServices.GetRequiredService<IAntiforgery>()))
+            return (object?)Results.BadRequest(new { error = "Sitzung abgelaufen. Bitte Seite neu laden." });
+        return await next(context);
+    });
+
+uploadApi.MapPost("/start", async (HttpContext http, UploadCoordinator uploads, UploadStartRequest request, CancellationToken ct) =>
 {
-    if (!await IsUploaderAsync(http, users)) return Results.Forbid();
-    if (!await ValidateAntiforgeryAsync(http, antiforgery)) return Results.BadRequest(new { error = "Sitzung abgelaufen. Bitte Seite neu laden." });
-    try { return Results.Ok(await uploads.StartAsync(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!, request, ct)); }
+    try { return Results.Ok(await uploads.StartAsync(OwnerId(http), request, ct)); }
     catch (Exception e) when (e is InvalidDataException or InvalidOperationException or KeyNotFoundException)
     { return Results.BadRequest(new { error = e.Message }); }
-}).RequireAuthorization("Uploader").RequireRateLimiting("upload-initialization");
+}).RequireRateLimiting("upload-initialization");
 
-app.MapPost("/api/uploads/{id}/sas", async (string id, HttpContext http, IAntiforgery antiforgery,
-    UserManager<PortalUser> users, UploadCoordinator uploads, CancellationToken ct) =>
+uploadApi.MapPost("/{id}/sas", async (string id, HttpContext http, UploadCoordinator uploads, CancellationToken ct) =>
 {
-    if (!await IsUploaderAsync(http, users)) return Results.Forbid();
-    if (!await ValidateAntiforgeryAsync(http, antiforgery)) return Results.BadRequest(new { error = "Sitzung abgelaufen. Bitte Seite neu laden." });
-    try { return Results.Ok(await uploads.CreateUploadSasAsync(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!, id, ct)); }
+    try { return Results.Ok(await uploads.CreateUploadSasAsync(OwnerId(http), id, ct)); }
     catch (KeyNotFoundException) { return Results.NotFound(); }
     catch (InvalidOperationException e) { return Results.BadRequest(new { error = e.Message }); }
-}).RequireAuthorization("Uploader").RequireRateLimiting("sas-creation");
+}).RequireRateLimiting("sas-creation");
 
-app.MapPost("/api/uploads/{id}/progress", async (string id, HttpContext http, IAntiforgery antiforgery,
-    UserManager<PortalUser> users, UploadCoordinator uploads, UploadProgressRequest request, CancellationToken ct) =>
+uploadApi.MapPost("/{id}/progress", async (string id, HttpContext http, UploadCoordinator uploads, UploadProgressRequest request, CancellationToken ct) =>
 {
-    if (!await IsUploaderAsync(http, users)) return Results.Forbid();
-    if (!await ValidateAntiforgeryAsync(http, antiforgery)) return Results.BadRequest(new { error = "Sitzung abgelaufen. Bitte Seite neu laden." });
-    try { return Results.Ok(await uploads.ReportProgressAsync(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!, id, request, ct)); }
+    try { return Results.Ok(await uploads.ReportProgressAsync(OwnerId(http), id, request, ct)); }
     catch (KeyNotFoundException) { return Results.NotFound(); }
     catch (Exception e) when (e is InvalidDataException or InvalidOperationException) { return Results.BadRequest(new { error = e.Message }); }
-}).RequireAuthorization("Uploader").RequireRateLimiting("upload-progress");
+}).RequireRateLimiting("upload-progress");
 
-app.MapPost("/api/uploads/{id}/complete", async (string id, HttpContext http, IAntiforgery antiforgery,
-    UserManager<PortalUser> users, UploadCoordinator uploads, CancellationToken ct) =>
+uploadApi.MapPost("/{id}/complete", async (string id, HttpContext http, UploadCoordinator uploads, CancellationToken ct) =>
 {
-    if (!await IsUploaderAsync(http, users)) return Results.Forbid();
-    if (!await ValidateAntiforgeryAsync(http, antiforgery)) return Results.BadRequest(new { error = "Sitzung abgelaufen. Bitte Seite neu laden." });
     app.Logger.LogInformation("Upload.FinalizeRequested UploadId {UploadId} CorrelationId {CorrelationId}", id, http.TraceIdentifier);
     app.Logger.LogInformation("Upload.TransferCompleted UploadId {UploadId} Source {Source}", id, "ClientCommitReported");
-    try { return Results.Ok(await uploads.CompleteAsync(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!, id, ct)); }
+    try { return Results.Ok(await uploads.CompleteAsync(OwnerId(http), id, ct)); }
     catch (UploadVerificationInProgressException e)
     {
-        var state = await uploads.GetProgressAsync(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!, id, ct);
+        var state = await uploads.GetProgressAsync(OwnerId(http), id, ct);
         return Results.Accepted($"/api/uploads/{id}/status", new { uploadId = id, status = state.Status.ToString(), message = e.Message });
     }
     catch (Azure.RequestFailedException e)
@@ -322,25 +326,20 @@ app.MapPost("/api/uploads/{id}/complete", async (string id, HttpContext http, IA
     { return Results.BadRequest(new { error = e.Message, code = "VALIDATION_FAILED" }); }
     catch (Exception e) when (e is InvalidOperationException or KeyNotFoundException or IOException)
     { return Results.BadRequest(new { error = e.Message, code = "FINALIZATION_NOT_POSSIBLE" }); }
-}).RequireAuthorization("Uploader").RequireRateLimiting("upload-finalize");
+}).RequireRateLimiting("upload-finalize");
 
-app.MapGet("/api/uploads/{id}/status", async (string id, HttpContext http, UserManager<PortalUser> users,
-    UploadCoordinator uploads, CancellationToken ct) =>
+uploadApi.MapGet("/{id}/status", async (string id, HttpContext http, UploadCoordinator uploads, CancellationToken ct) =>
 {
-    if (!await IsUploaderAsync(http, users)) return Results.Forbid();
-    try { return Results.Ok(await uploads.GetProgressAsync(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!, id, ct)); }
+    try { return Results.Ok(await uploads.GetProgressAsync(OwnerId(http), id, ct)); }
     catch (KeyNotFoundException) { return Results.NotFound(); }
-}).RequireAuthorization("Uploader").RequireRateLimiting("upload-status");
+}).RequireRateLimiting("upload-status");
 
-app.MapDelete("/api/uploads/{id}", async (string id, HttpContext http, IAntiforgery antiforgery,
-    UserManager<PortalUser> users, UploadCoordinator uploads, CancellationToken ct) =>
+uploadApi.MapDelete("/{id}", async (string id, HttpContext http, UploadCoordinator uploads, CancellationToken ct) =>
 {
-    if (!await IsUploaderAsync(http, users)) return Results.Forbid();
-    if (!await ValidateAntiforgeryAsync(http, antiforgery)) return Results.BadRequest(new { error = "Sitzung abgelaufen. Bitte Seite neu laden." });
-    try { await uploads.CancelAsync(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!, id, ct); return Results.NoContent(); }
+    try { await uploads.CancelAsync(OwnerId(http), id, ct); return Results.NoContent(); }
     catch (Exception e) when (e is InvalidOperationException or KeyNotFoundException)
     { return Results.BadRequest(new { error = e.Message }); }
-}).RequireAuthorization("Uploader").RequireRateLimiting("general-api");
+}).RequireRateLimiting("general-api");
 
 app.MapGet("/watch/{shareId}", async (string shareId, HttpContext http, ShareWorkflow workflow,
     IPortalStore store, BlobVideoStorage blobs, CancellationToken ct) =>
@@ -403,6 +402,8 @@ static async Task<bool> IsUploaderAsync(HttpContext context, UserManager<PortalU
     var user = await users.GetUserAsync(context.User);
     return user is { IsDisabled: false } && (context.User.IsInRole("Admin") || context.User.IsInRole("Uploader"));
 }
+
+static string OwnerId(HttpContext context) => context.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
 
 static string ClientIp(HttpContext context) => context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 

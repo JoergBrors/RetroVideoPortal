@@ -1,14 +1,14 @@
 (() => {
-    const $ = id => document.getElementById(id);
+    const $ = window.RVP.$;
     const fileInput = $('videoFile');
     const drop = $('dropArea');
-    const formToken = document.querySelector('input[name="__RequestVerificationToken"]')?.value;
+    const formToken = window.RVP.csrfToken();
     if ($('uploadOrigin')) $('uploadOrigin').textContent = window.location.origin;
     let file = null, uploadId = sessionStorage.getItem('rvp-upload-id'), paused = false, cancelled = false, operationRunning = false, sasRefreshPromise = null;
     let active = new Map(), completed = new Set(), total = 0, currentBlockSize = 0, startedAt = 0, sasUrl = '', settings = null;
     let lastProgressSentAt = 0, progressTimer = 0, reportedBytes = 0, lastProgressValue = -1;
     let progressInFlight = false, progressDirty = false, progressFlight = null, pollingController = null, pageActive = true, blobCommitted = false;
-    const portalRetryNotBefore = new Map(), storageRetryNotBefore = new Map();
+    const storageRetryNotBefore = new Map();
     $('startButton').disabled = true;
     if (uploadId) $('cancelButton').disabled = true;
     if (uploadId) {
@@ -29,68 +29,15 @@
     }
 
     function setStatus(text, error = false) { $('uploadStatus').textContent = text; $('uploadError').textContent = error ? text : ''; }
-    async function readResponse(response) { try { return await response.json(); } catch { return {}; } }
-    function parseRetryAfterValue(value, milliseconds = false) {
-        if (!value) return null;
-        if (milliseconds) { const ms = Number(value); return Number.isFinite(ms) ? Math.max(0, ms) : null; }
-        const seconds = Number(value);
-        if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
-        const date = Date.parse(value);
-        return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
-    }
-    function retryAfterMs(response) {
-        const value = response.headers.get('Retry-After');
-        return parseRetryAfterValue(value);
-    }
-    function backoffMs(attempt) {
-        const base = settings?.retryBackoffMs || 1000;
-        const max = settings?.retryMaxDelayMs || 30000;
-        return Math.min(max, base * (2 ** attempt)) + Math.random() * Math.min(500, base / 4);
-    }
-    function delay(ms, signal) {
-        return new Promise((resolve, reject) => {
-            if (signal?.aborted) { reject(new DOMException('Aborted', 'AbortError')); return; }
-            const timer = setTimeout(done, ms);
-            function done() { signal?.removeEventListener('abort', abort); resolve(); }
-            function abort() { clearTimeout(timer); signal?.removeEventListener('abort', abort); reject(new DOMException('Aborted', 'AbortError')); }
-            signal?.addEventListener('abort', abort, { once: true });
-        });
-    }
-    async function portalRequest(url, options = {}, retryable = true) {
-        const attempts = settings?.maxRetries ?? 5;
-        let lastResponse = null, lastError = null;
-        const deferredUntil = portalRetryNotBefore.get(url) || 0;
-        if (deferredUntil > Date.now()) await delay(deferredUntil - Date.now(), options.signal);
-        for (let attempt = 0; attempt <= attempts; attempt++) {
-            try {
-                const response = await fetch(url, options);
-                const rateLimited = response.status === 429 && (response.headers.has('X-RateLimit-Policy') || response.headers.has('X-RateLimit-Component'));
-                const retryableServerError = retryable && response.status >= 500 && response.status < 600;
-                const waitMs = retryAfterMs(response) ?? backoffMs(attempt);
-                if (rateLimited) portalRetryNotBefore.set(url, Math.max(portalRetryNotBefore.get(url) || 0, Date.now() + waitMs));
-                if (attempt < attempts && (rateLimited || retryableServerError)) {
-                    lastResponse = response;
-                    $('portalConnectionStatus').textContent = 'Portalverbindung: vorübergehend begrenzt · nächste Anfrage in ' + Math.ceil(waitMs / 1000) + ' s';
-                    setStatus('Der Upload ist nicht fehlgeschlagen. Die Portalstatusmeldung wird kontrolliert wiederholt.');
-                    await delay(waitMs, options.signal);
-                    continue;
-                }
-                if (response.ok) portalRetryNotBefore.delete(url);
-                return response;
-            } catch (error) {
-                if (error?.name === 'AbortError') throw error;
-                lastError = error;
-                if (!retryable || attempt >= attempts) throw error;
-                const waitMs = backoffMs(attempt);
-                $('portalConnectionStatus').textContent = 'Portalverbindung: Wiederverbindung in ' + Math.ceil(waitMs / 1000) + ' s';
-                await delay(waitMs, options.signal);
-            }
-        }
-        if (lastResponse) return lastResponse;
-        throw lastError || new Error('Portalverbindung nicht verfügbar.');
-    }
+    const { readResponse, parseRetryAfterValue, retryAfterMs, delay, formatBytes } = window.RVP;
+    const backoffMs = attempt => window.RVP.backoffMs(attempt, settings);
+    const portal = window.RVP.createPortalClient({
+        getSettings: () => settings,
+        onConnection: text => { $('portalConnectionStatus').textContent = text; },
+        onNotice: text => setStatus(text)
+    });
+    const portalRequest = portal.request;
     function markPortalConnected() { $('portalConnectionStatus').textContent = 'Portalstatus: verbunden · Prüfung wird separat bestätigt'; }
-    function formatBytes(n) { return n >= 1024 ** 3 ? (n / 1024 ** 3).toFixed(2) + ' GiB' : (n / 1024 ** 2).toFixed(1) + ' MiB'; }
     function confirmedBytes() {
         let bytes = 0;
         for (let i = 0; i < total; i++) if (completed.has(blockId(i))) bytes += Math.min(currentBlockSize, file.size - i * currentBlockSize);
@@ -179,6 +126,12 @@
     drop.addEventListener('dragleave', () => drop.classList.remove('dragover'));
     drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('dragover'); chooseFile(e.dataTransfer.files, true); });
     drop.addEventListener('keydown', e => { if (e.target === drop && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); fileInput.click(); } });
+
+    document.addEventListener('rvp:file-recorded', event => {
+        if (uploadId || operationRunning) { setStatus('Es besteht noch eine Upload-Sitzung. Bitte zuerst abbrechen oder abschließen, dann erneut aufnehmen.', true); return; }
+        chooseFile([event.detail.file], true);
+        if (!$('videoTitle').value.trim()) $('videoTitle').value = 'Aufnahme ' + new Date().toLocaleString('de-DE');
+    });
 
     async function startSession() {
         const title = $('videoTitle').value.trim();

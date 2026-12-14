@@ -1,5 +1,11 @@
 # Changelog
 
+## Unveröffentlicht — Videorecorder und gemeinsame API
+
+- Neuer Browser-Videorecorder (Kamera/Mikrofon oder Bildschirm, Pause, lokales Speichern) auf der Upload-Seite; nimmt nur MP4 auf und übergibt die Datei an den bestehenden SAS-Blockupload. Details: `docs/CLIENT_API.md`.
+- Gemeinsames Client-Modul `window.RVP` (`rvp-common.js`): Retry-After/Backoff/Portal-Client aus `upload.js` ausgelagert, Verhalten unverändert.
+- Upload-Endpunkte in der Routengruppe `/api/uploads` mit gemeinsamem Filter für Rolle und CSRF zusammengefasst; Rate-Limit-Policies bleiben getrennt.
+
 ## Unveröffentlicht — Korrekturen Upload und Download (Review)
 
 - Testprojekt an die asynchrone SAS-API angepasst; der CI-Build war seit `8ae1562` wegen nicht mehr existierender `CreateWriteSas`/`CreateReadSas`/`CreateDownloadSas`-Aufrufe rot.
