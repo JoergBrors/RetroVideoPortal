@@ -2,6 +2,16 @@
 
 Status: umgesetzt, **standardmäßig aus**. Nicht gegen ein echtes Modell getestet (nur Unit-Tests mit Stub und UI-Test mit simulierter API).
 
+## Anbieter OpenAI (Entscheidung 2026-12-14)
+
+`AiDescription:Provider=OpenAI` überträgt die Standbilder an `https://api.openai.com/v1/chat/completions`. Damit gilt die folgende Aussage „keine externen KI-Dienste“ nur noch für den Anbieter `Ollama`.
+
+- Aktiv erst mit `Enabled=true` **und** Schlüssel (`OPENAI_API_KEY` in `.env` bzw. `AiDescription__ApiKey`; nie ins Repo).
+- Die Oberfläche fragt vor jedem Versand um Zustimmung; die API lehnt ohne `externalConsent: true` mit `AI_CONSENT_REQUIRED` ab. Versendet werden nur Standbilder, keine Videos, Dateinamen oder Benutzerdaten.
+- Modell `gpt-5.6-luna`, `detail: low`, `store: false`. `store: false` ist keine Zusage, dass OpenAI nichts vorübergehend speichert; die Datenverarbeitungsbedingungen des Kontos sind selbst zu prüfen.
+- Kostengrenze `MaxCostPerImageEur=0.002`. Ungünstigster Fall (ein Bild, volle Ausgabe): 1.108 Eingabe- und 600 Ausgabe-Token ≈ 0,00094 € (rechnerisch, nicht gemessen; Preise 0,20 / 1,20 USD je 1 Mio. Token, Stand 2026-12-14, 1 USD vorsichtig als 1 EUR). Überschreitet die Konfiguration die Grenze, startet das Portal bei aktivierter KI nicht. Bei Modellwechsel Preise mit anpassen. Zur Laufzeit wird der Verbrauch geloggt (`Ai.ProviderUsage`).
+- Die Grenze begrenzt Kosten je Bild, nicht das Monatsbudget. Dafür ein Ausgabenlimit im OpenAI-Konto setzen.
+
 ## Prinzip
 - Der Browser entnimmt Standbilder (`rvp-frames.js`). Nur auf Klick auf „Beschreibung vorschlagen“ gehen höchstens `AiDescription:MaxImages` JPEGs an `POST /api/describe`.
 - Das Portal ruft einen **lokalen** Bildmodell-Server im Ollama-Format auf (`POST {Endpoint}/api/generate`, `stream:false`). Es gibt keine externen KI-Dienste: `AiDescription:Endpoint` muss auf einen Host aus `AiDescription:AllowedHosts` zeigen (Standard: `localhost`, `127.0.0.1`, `::1`, `host.docker.internal`, `ollama`). Sonst startet das Portal nicht (bei `Enabled=true`) bzw. die API antwortet mit `AI_DISABLED`.

@@ -55,7 +55,9 @@ services:
       RateLimiting__AiDescription__WindowSeconds: ${RATE_LIMIT_AI_DESCRIPTION_WINDOW_SECONDS:-60}
       AiDescription__Enabled: ${AI_DESCRIPTION_ENABLED:-false}
       AiDescription__Endpoint: ${AI_DESCRIPTION_ENDPOINT:-http://host.docker.internal:11434}
-      AiDescription__Model: ${AI_DESCRIPTION_MODEL:-moondream}
+      AiDescription__Model: ${AI_DESCRIPTION_MODEL:-gpt-5.6-luna}
+      AiDescription__Provider: ${AI_DESCRIPTION_PROVIDER:-OpenAI}
+      AiDescription__ApiKey: ${OPENAI_API_KEY:-}
       Upload__ProgressReportIntervalMs: ${UPLOAD_PROGRESS_REPORT_INTERVAL_MS:-3000}
       Upload__StatusPollIntervalMs: ${UPLOAD_STATUS_POLL_INTERVAL_MS:-5000}
       Upload__VerificationPollIntervalMs: ${UPLOAD_VERIFICATION_POLL_INTERVAL_MS:-2000}

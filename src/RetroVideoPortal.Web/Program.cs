@@ -112,10 +112,25 @@ builder.Services.AddOptions<UploadRuntimeSettings>()
 builder.Services.AddOptions<AiDescriptionSettings>()
     .Bind(builder.Configuration.GetSection("AiDescription"))
     .ValidateDataAnnotations()
-    .Validate(settings => !settings.Enabled || settings.IsEndpointAllowed(),
-        "AiDescription:Endpoint muss auf einen lokalen, in AllowedHosts erlaubten Host zeigen (keine externen KI-Dienste).")
+    .Validate(settings => !settings.Enabled || settings.IsExternal || settings.IsEndpointAllowed(),
+        "AiDescription:Endpoint muss für Ollama auf einen lokalen, in AllowedHosts erlaubten Host zeigen.")
+    .Validate(settings => !settings.Enabled || !settings.IsExternal || !string.IsNullOrWhiteSpace(settings.ApiKey),
+        "AiDescription:ApiKey fehlt für den Anbieter OpenAI.")
+    .Validate(settings => !settings.Enabled || !settings.IsExternal || settings.IsWithinBudget(),
+        "AiDescription überschreitet MaxCostPerImageEur (Preise, MaxOutputTokens oder Modell prüfen).")
     .ValidateOnStart();
-builder.Services.AddHttpClient<IImageDescriptionProvider, OllamaImageDescriptionProvider>((sp, client) =>
+if (builder.Configuration["AiDescription:Provider"] == "OpenAI")
+    builder.Services.AddHttpClient<IImageDescriptionProvider, OpenAiImageDescriptionProvider>((sp, client) =>
+        {
+            var settings = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AiDescriptionSettings>>().Value;
+            client.BaseAddress = OpenAiImageDescriptionProvider.BaseAddress;
+            client.Timeout = TimeSpan.FromSeconds(settings.TimeoutSeconds);
+            if (!string.IsNullOrWhiteSpace(settings.ApiKey))
+                client.DefaultRequestHeaders.Authorization = new("Bearer", settings.ApiKey.Trim());
+        })
+        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+else
+    builder.Services.AddHttpClient<IImageDescriptionProvider, OllamaImageDescriptionProvider>((sp, client) =>
     {
         var settings = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AiDescriptionSettings>>().Value;
         if (settings.IsEndpointAllowed()) client.BaseAddress = new Uri(settings.Endpoint.TrimEnd('/') + "/");
@@ -289,7 +304,7 @@ var uploadApi = UploaderGroup("/api/uploads");
 var videosApi = UploaderGroup("/api/videos");
 
 // Vorschaubilder: kleine, vom Browser erzeugte JPEGs (keine Videodaten), nur für den Besitzer.
-// KI-Beschreibung einzelner Standbilder: nur lokal (Endpoint-Allowlist), standardmäßig aus, Ergebnis ist ein unverifizierter Vorschlag.
+// KI-Beschreibung einzelner Standbilder: standardmäßig aus; lokal (Ollama) oder OpenAI mit Einwilligung je Aufruf. Ergebnis ist ein unverifizierter Vorschlag.
 var describeApi = UploaderGroup("/api/describe");
 describeApi.MapGet("/status", (ImageDescriptionService ai) => Results.Ok(ai.Status)).RequireRateLimiting("general-api");
 describeApi.MapPost("", async (DescribeImagesRequest request, HttpContext http, ImageDescriptionService ai, CancellationToken ct) =>
@@ -301,7 +316,8 @@ describeApi.MapPost("", async (DescribeImagesRequest request, HttpContext http, 
         try { images.Add(Convert.FromBase64String(encoded)); }
         catch (FormatException) { return Results.BadRequest(new { error = "Ungültige Bilddaten.", code = "INVALID_IMAGE" }); }
     }
-    try { return Results.Ok(await ai.DescribeAsync(images, ct)); }
+    try { return Results.Ok(await ai.DescribeAsync(images, ct, request.ExternalConsent)); }
+    catch (AiDescriptionConsentException e) { return Results.BadRequest(new { error = e.Message, code = "AI_CONSENT_REQUIRED" }); }
     catch (AiDescriptionDisabledException) { return Results.Json(new { error = "Die KI-Beschreibung ist nicht aktiviert.", code = "AI_DISABLED" }, statusCode: StatusCodes.Status503ServiceUnavailable); }
     catch (AiDescriptionBusyException)
     {
@@ -310,7 +326,7 @@ describeApi.MapPost("", async (DescribeImagesRequest request, HttpContext http, 
     }
     catch (InvalidDataException e) { return Results.BadRequest(new { error = e.Message, code = "INVALID_IMAGE" }); }
     catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
-    { return Results.Json(new { error = "Das lokale Bildmodell ist nicht erreichbar oder zu langsam.", code = "AI_UNAVAILABLE" }, statusCode: StatusCodes.Status502BadGateway); }
+    { return Results.Json(new { error = "Das Bildmodell ist nicht erreichbar, zu langsam oder hat abgelehnt.", code = "AI_UNAVAILABLE" }, statusCode: StatusCodes.Status502BadGateway); }
 }).RequireRateLimiting("ai-describe");
 
 videosApi.MapPost("/{id}/thumbnail", async (string id, HttpContext http, IPortalStore store, BlobVideoStorage blobs, CancellationToken ct) =>

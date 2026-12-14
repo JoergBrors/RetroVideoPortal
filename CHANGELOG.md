@@ -1,5 +1,10 @@
 # Changelog
 
+## Unveröffentlicht — OpenAI als Anbieter für die Bildbeschreibung
+
+- Neuer Anbieter `OpenAI` (`gpt-5.6-luna`, `detail: low`, `store: false`), standardmäßig weiterhin aus. Standbilder verlassen dabei das System; Zustimmung je Aufruf in Oberfläche und API.
+- Kostengrenze je Bild (0,002 EUR) wird beim Start geprüft; Verbrauch wird geloggt. Schlüssel nur aus Umgebung/Secret.
+
 ## Unveröffentlicht — KI-Beschreibung von Standbildern (lokal, standardmäßig aus)
 
 - Neue API `POST /api/describe` und `GET /api/describe/status`: beschreibt wenige Standbilder über einen lokalen Ollama-kompatiblen Bildmodell-Server und liefert einen unverifizierten Titel-/Beschreibungsvorschlag. Zielhosts sind per Allowlist auf lokale Hosts beschränkt (keine externen KI-Dienste); eigene Rate-Limit-Policy `ai-describe`; höchstens eine Beschreibung gleichzeitig.

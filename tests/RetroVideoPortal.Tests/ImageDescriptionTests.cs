@@ -133,3 +133,67 @@ public sealed class ImageDescriptionTests
         await Assert.ThrowsAsync<HttpRequestException>(() => provider.GenerateAsync("x", null, default));
     }
 }
+
+public sealed class OpenAiDescriptionTests
+{
+    private static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 0xFF, 0xD9];
+
+    private sealed class Stub(string reply, HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
+    {
+        public string Body { get; private set; } = "";
+        public int Calls { get; private set; }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Calls++;
+            Assert.Equal("https://api.openai.com/v1/chat/completions", request.RequestUri!.ToString());
+            Body = await request.Content!.ReadAsStringAsync(ct);
+            return new HttpResponseMessage(status) { Content = new StringContent(reply, Encoding.UTF8, "application/json") };
+        }
+    }
+
+    private static AiDescriptionSettings Settings() => new() { Enabled = true, Provider = "OpenAI", ApiKey = "test-key", Model = "gpt-5.6-luna" };
+
+    private static OpenAiImageDescriptionProvider Provider(Stub stub) => new(
+        new HttpClient(stub) { BaseAddress = OpenAiImageDescriptionProvider.BaseAddress },
+        Options.Create(Settings()), NullLogger<OpenAiImageDescriptionProvider>.Instance);
+
+    [Fact]
+    public async Task SendsLowDetailUnstoredBoundedRequest()
+    {
+        var stub = new Stub("{\"choices\":[{\"message\":{\"content\":\"Hallo\"}}],\"usage\":{\"prompt_tokens\":250,\"completion_tokens\":20}}");
+        Assert.Equal("Hallo", await Provider(stub).GenerateAsync("Beschreibe", Jpeg, default));
+        using var json = JsonDocument.Parse(stub.Body);
+        Assert.False(json.RootElement.GetProperty("store").GetBoolean());
+        Assert.Equal(300, json.RootElement.GetProperty("max_completion_tokens").GetInt32());
+        var image = json.RootElement.GetProperty("messages")[0].GetProperty("content")[1].GetProperty("image_url");
+        Assert.Equal("low", image.GetProperty("detail").GetString());
+        Assert.StartsWith("data:image/jpeg;base64,", image.GetProperty("url").GetString());
+    }
+
+    [Theory]
+    [InlineData("{}", HttpStatusCode.Unauthorized)]
+    [InlineData("{\"choices\":[{\"message\":{\"content\":\"\"}}]}", HttpStatusCode.OK)]
+    public async Task ErrorsAndEmptyAnswersSurfaceAsUnavailable(string reply, HttpStatusCode status)
+        => await Assert.ThrowsAsync<HttpRequestException>(() => Provider(new Stub(reply, status)).GenerateAsync("x", null, default));
+
+    [Fact]
+    public void DefaultPricesStayWithinTwoTenthsOfACentPerImage()
+    {
+        var settings = Settings();
+        Assert.True(settings.IsWithinBudget());
+        Assert.InRange(settings.WorstCaseCostPerImageEur(), 0.0001, 0.002);
+        settings.OutputUsdPerMillionTokens = 10;
+        Assert.False(settings.IsWithinBudget());
+        Assert.False(settings.IsUsable());
+    }
+
+    [Fact]
+    public async Task ExternalProviderNeedsConsentBeforeAnyImageLeaves()
+    {
+        var stub = new Stub("{}");
+        var service = new ImageDescriptionService(Provider(stub), Options.Create(Settings()), NullLogger<ImageDescriptionService>.Instance);
+        await Assert.ThrowsAsync<AiDescriptionConsentException>(() => service.DescribeAsync([Jpeg], default));
+        Assert.Equal(0, stub.Calls);
+        Assert.False(service.Status.LocalOnly);
+    }
+}

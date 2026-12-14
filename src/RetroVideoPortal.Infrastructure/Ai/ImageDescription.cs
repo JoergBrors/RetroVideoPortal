@@ -11,12 +11,36 @@ using RetroVideoPortal.Infrastructure.Storage;
 namespace RetroVideoPortal.Infrastructure.Ai;
 
 /// <summary>
-/// Einstellungen der lokalen Bildbeschreibung. Standard: aus. Das Ziel muss ein lokaler/erlaubter Host
-/// sein; Bilder verlassen das eigene System nicht (keine externen KI-Dienste).
+/// Einstellungen der Bildbeschreibung. Standard: aus. Anbieter "Ollama" bleibt lokal (Host-Allowlist);
+/// Anbieter "OpenAI" überträgt Standbilder an die OpenAI-API und braucht Schlüssel, Einwilligung je Aufruf
+/// und eine Kostengrenze je Bild.
 /// </summary>
 public sealed class AiDescriptionSettings
 {
     public bool Enabled { get; set; }
+    [Required, RegularExpression("^(Ollama|OpenAI)$")] public string Provider { get; set; } = "Ollama";
+    /// <summary>Nur aus Umgebung/Secret-Store; nie in Logs oder Dateien schreiben.</summary>
+    public string ApiKey { get; set; } = "";
+    public string ReasoningEffort { get; set; } = "none";
+    [Range(50, 2000)] public int MaxOutputTokens { get; set; } = 300;
+    [Range(0.0, 1000.0)] public double InputUsdPerMillionTokens { get; set; } = 0.20;
+    [Range(0.0, 1000.0)] public double OutputUsdPerMillionTokens { get; set; } = 1.20;
+    /// <summary>Bewusst vorsichtig 1,0: überschätzt die Kosten, solange 1 USD weniger als 1 EUR wert ist.</summary>
+    [Range(0.1, 10.0)] public double EurPerUsd { get; set; } = 1.0;
+    [Range(0.0001, 1.0)] public double MaxCostPerImageEur { get; set; } = 0.002;
+
+    public bool IsExternal => Provider == "OpenAI";
+    public bool IsUsable() => IsExternal ? !string.IsNullOrWhiteSpace(ApiKey) && IsWithinBudget() : IsEndpointAllowed();
+
+    // Obergrenzen je Aufruf für detail=low (höchstens 16x16 Patches x 1,2) zuzüglich Prompt.
+    private const int CaptionInputTokens = 308 + 200;
+    private const int SummaryInputTokens = 600;
+
+    /// <summary>Ungünstigster Fall: ein einziges Bild trägt Bildunterschrift und Zusammenfassung allein.</summary>
+    public double WorstCaseCostPerImageEur() => CostEur(CaptionInputTokens + SummaryInputTokens, 2 * MaxOutputTokens);
+    public double CostEur(int inputTokens, int outputTokens) =>
+        (inputTokens * InputUsdPerMillionTokens + outputTokens * OutputUsdPerMillionTokens) / 1_000_000d * EurPerUsd;
+    public bool IsWithinBudget() => WorstCaseCostPerImageEur() <= MaxCostPerImageEur;
     [Required, StringLength(256)] public string Endpoint { get; set; } = "http://127.0.0.1:11434";
     [Required, StringLength(100)] public string Model { get; set; } = "moondream";
     [Range(1, 12)] public int MaxImages { get; set; } = 6;
@@ -28,12 +52,13 @@ public sealed class AiDescriptionSettings
         AllowedHosts.Any(host => string.Equals(host.Trim('[', ']'), uri.Host.Trim('[', ']'), StringComparison.OrdinalIgnoreCase));
 }
 
-public sealed record DescribeImagesRequest(IReadOnlyList<string> Images);
-public sealed record ImageDescriptionStatus(bool Enabled, string Model, int MaxImages, bool LocalOnly);
+public sealed record DescribeImagesRequest(IReadOnlyList<string> Images, bool ExternalConsent = false);
+public sealed record ImageDescriptionStatus(bool Enabled, string Model, int MaxImages, bool LocalOnly, string Provider);
 public sealed record ImageDescriptionResult(string Title, string Description, string Model, int ImageCount,
     string Source = "AiSuggestion", bool Verified = false);
 
 public sealed class AiDescriptionDisabledException() : InvalidOperationException("Die KI-Beschreibung ist nicht aktiviert.");
+public sealed class AiDescriptionConsentException() : InvalidOperationException("Für den Versand der Standbilder an OpenAI fehlt die Zustimmung.");
 public sealed class AiDescriptionBusyException() : InvalidOperationException("Eine andere Beschreibung wird gerade erzeugt.");
 
 /// <summary>Austauschbarer Anbieter: ein Prompt, optional ein JPEG, Text zurück.</summary>
@@ -63,6 +88,53 @@ public sealed class OllamaImageDescriptionProvider(HttpClient http, IOptions<AiD
 }
 
 /// <summary>
+/// OpenAI Chat Completions. Ziel ist fest vorgegeben (kein konfigurierbarer Host, damit der Schlüssel nicht
+/// abfließen kann); Bilder mit detail=low, begrenzte Ausgabe, <c>store:false</c>.
+/// </summary>
+public sealed class OpenAiImageDescriptionProvider(HttpClient http, IOptions<AiDescriptionSettings> options,
+    ILogger<OpenAiImageDescriptionProvider> logger) : IImageDescriptionProvider
+{
+    public static readonly Uri BaseAddress = new("https://api.openai.com/v1/");
+
+    public async Task<string> GenerateAsync(string prompt, byte[]? jpeg, CancellationToken ct)
+    {
+        var settings = options.Value;
+        var content = new List<object> { new { type = "text", text = prompt } };
+        if (jpeg is not null)
+            content.Add(new { type = "image_url", image_url = new { url = "data:image/jpeg;base64," + Convert.ToBase64String(jpeg), detail = "low" } });
+        var payload = new Dictionary<string, object?>
+        {
+            ["model"] = settings.Model,
+            ["messages"] = new[] { new { role = "user", content } },
+            ["max_completion_tokens"] = settings.MaxOutputTokens,
+            ["store"] = false
+        };
+        if (!string.IsNullOrWhiteSpace(settings.ReasoningEffort)) payload["reasoning_effort"] = settings.ReasoningEffort;
+        using var response = await http.PostAsJsonAsync("chat/completions", payload, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            // Antworttext nicht loggen: er kann Teile der Anfrage enthalten.
+            logger.LogWarning("Ai.ProviderRejected Provider OpenAI Status {Status}", (int)response.StatusCode);
+            throw new HttpRequestException("OpenAI hat die Anfrage abgelehnt.", null, response.StatusCode);
+        }
+        using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+        var root = document.RootElement;
+        if (root.TryGetProperty("usage", out var usage) &&
+            usage.TryGetProperty("prompt_tokens", out var input) && usage.TryGetProperty("completion_tokens", out var output))
+        {
+            var cost = settings.CostEur(input.GetInt32(), output.GetInt32());
+            logger.LogInformation("Ai.ProviderUsage InputTokens {InputTokens} OutputTokens {OutputTokens} EstimatedCostEur {CostEur}",
+                input.GetInt32(), output.GetInt32(), cost);
+            if (cost > settings.MaxCostPerImageEur)
+                logger.LogWarning("Ai.BudgetExceeded EstimatedCostEur {CostEur} LimitEur {LimitEur}", cost, settings.MaxCostPerImageEur);
+        }
+        var text = root.TryGetProperty("choices", out var choices) && choices.GetArrayLength() > 0 &&
+            choices[0].GetProperty("message").TryGetProperty("content", out var value) ? value.GetString() : null;
+        return string.IsNullOrWhiteSpace(text) ? throw new HttpRequestException("OpenAI lieferte keinen Text.") : text;
+    }
+}
+
+/// <summary>
 /// Beschreibt wenige Standbilder: je Bild eine kurze Bildunterschrift, danach eine reine Textzusammenfassung
 /// zu Titel und Beschreibung. Das Ergebnis ist ein unverifizierter KI-Vorschlag. Bildinhalte werden nicht geloggt.
 /// </summary>
@@ -75,13 +147,14 @@ public sealed partial class ImageDescriptionService(IImageDescriptionProvider pr
 
     public ImageDescriptionStatus Status
     {
-        get { var s = options.Value; return new(s.Enabled && s.IsEndpointAllowed(), s.Model, s.MaxImages, LocalOnly: true); }
+        get { var s = options.Value; return new(s.Enabled && s.IsUsable(), s.Model, s.MaxImages, LocalOnly: !s.IsExternal, s.Provider); }
     }
 
-    public async Task<ImageDescriptionResult> DescribeAsync(IReadOnlyList<byte[]> images, CancellationToken ct)
+    public async Task<ImageDescriptionResult> DescribeAsync(IReadOnlyList<byte[]> images, CancellationToken ct, bool externalConsent = false)
     {
         var settings = options.Value;
-        if (!settings.Enabled || !settings.IsEndpointAllowed()) throw new AiDescriptionDisabledException();
+        if (!settings.Enabled || !settings.IsUsable()) throw new AiDescriptionDisabledException();
+        if (settings.IsExternal && !externalConsent) throw new AiDescriptionConsentException();
         if (images.Count < 1 || images.Count > settings.MaxImages)
             throw new InvalidDataException($"Es sind 1 bis {settings.MaxImages} Bilder erlaubt.");
         if (images.Any(image => !VideoThumbnails.IsJpeg(image)))

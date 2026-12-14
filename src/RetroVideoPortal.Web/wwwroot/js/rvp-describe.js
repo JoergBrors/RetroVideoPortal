@@ -1,5 +1,6 @@
 /* KI-Beschreibung der Standbilder (window.RVP.ai). Nur auf ausdrücklichen Klick; die Bilder gehen an die
-   lokale Portal-API (/api/describe) und nie an externe Dienste. Ergebnis ist ein unverifizierter Vorschlag.
+   Portal-API (/api/describe). Ist der Anbieter extern (OpenAI), wird vorher je Aufruf um Zustimmung gefragt.
+   Ergebnis ist ein unverifizierter Vorschlag.
    Abhängigkeit: rvp-common.js, rvp-frames.js. */
 (() => {
     const RVP = window.RVP;
@@ -21,9 +22,9 @@
     }
 
     /** describe(blobs) → { title, description, model, imageCount, source, verified }; wirft Error mit .code und .status. */
-    async function describe(blobs) {
+    async function describe(blobs, externalConsent = false) {
         const images = await Promise.all(blobs.map(toBase64));
-        const response = await client.post('/api/describe', { images }, false);
+        const response = await client.post('/api/describe', { images, externalConsent }, false);
         const result = await RVP.readResponse(response);
         if (!response.ok) {
             const error = new Error(result.error || result.title || 'Die Beschreibung konnte nicht erzeugt werden.');
@@ -52,19 +53,23 @@
         reset();
         info ??= await status();
         button.hidden = !(info?.enabled);
+        if (info) button.textContent = info.localOnly ? 'Beschreibung vorschlagen (lokale KI)' : 'Beschreibung vorschlagen (OpenAI)';
         if (info && !info.enabled) note.textContent = 'KI-Beschreibung ist nicht aktiviert (Administrator: AiDescription:Enabled).';
     });
 
     button.addEventListener('click', async () => {
         const current = RVP.frames.current; if (!current || busy) return;
+        const external = info?.localOnly === false;
+        const blobs = pick(current.result.frames, info?.maxImages ?? 6);
+        if (external && !window.confirm(blobs.length + ' Standbilder aus Ihrem Video werden zur Beschreibung an den externen Dienst OpenAI übertragen. Fortfahren?')) return;
         busy = true; button.disabled = true; reset();
-        note.textContent = 'Beschreibung wird lokal erzeugt … das kann etwas dauern.';
+        note.textContent = 'Beschreibung wird erzeugt … das kann etwas dauern.';
         try {
-            suggestion = await describe(pick(current.result.frames, info?.maxImages ?? 6));
+            suggestion = await describe(blobs, external);
             RVP.$('describeTitle').textContent = suggestion.title || '(kein Titel erkannt)';
             RVP.$('describeText').textContent = suggestion.description;
             box.hidden = false;
-            note.textContent = 'KI-Vorschlag (' + suggestion.model + ', lokal, nicht verifiziert). Bitte prüfen, bevor Sie ihn übernehmen.';
+            note.textContent = 'KI-Vorschlag (' + suggestion.model + ', ' + (external ? 'OpenAI' : 'lokal') + ', nicht verifiziert). Bitte prüfen, bevor Sie ihn übernehmen.';
         } catch (error) {
             note.textContent = error.code === 'AI_BUSY' ? 'Es läuft gerade eine andere Beschreibung. Bitte gleich erneut versuchen.'
                 : error.code === 'AI_DISABLED' ? 'KI-Beschreibung ist nicht aktiviert.' : (error.message || 'Beschreibung fehlgeschlagen.');
