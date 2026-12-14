@@ -88,10 +88,10 @@ async Task QuickCopyAsync(BlobClient input, BlobContainerClient source, BlobCont
         var copy = Path.Combine(work.FullName, MediaFormats.PlayableCopy);
         var duration = await DurationAsync(file, limit.Token);
         // "ultrafast": größte Geschwindigkeit, dafür größere Datei. Ungerade Maße werden für H.264 abgerundet.
-        await RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-i", file, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+        await RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-i", file, "-map", "0:V:0", "-map", "0:a:0?", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
             "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart", copy], limit.Token, Report(target, "mp4", duration, 0, 1));
         var image = Path.Combine(work.FullName, "thumb.jpg");
-        await RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-i", file, "-vf", "thumbnail,scale=320:-2", "-frames:v", "1", image], limit.Token);
+        await RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-i", file, "-map", "0:V:0", "-vf", "thumbnail,scale=320:-2", "-frames:v", "1", image], limit.Token);
         var thumbnail = source.GetBlobClient(VideoThumbnails.BlobNameFor(input.Name));
         var bytes = await File.ReadAllBytesAsync(image, limit.Token);
         if (VideoThumbnails.IsJpeg(bytes) && !await thumbnail.ExistsAsync(limit.Token))
@@ -144,7 +144,7 @@ async Task ConvertAsync(BlobClient input, BlobContainerClient source, BlobContai
         using var limit = new CancellationTokenSource(timeout);
         var file = Path.Combine(work.FullName, "source" + MediaFormats.Extension(input.Name));
         await input.DownloadToAsync(file, limit.Token);
-        var probe = (await RunAsync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", file], limit.Token)).Trim().Split(',');
+        var probe = (await RunAsync("ffprobe", ["-v", "error", "-select_streams", "V:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", file], limit.Token)).Trim().Split(',');
         var (width, height) = (int.Parse(probe[0]), int.Parse(probe[1]));
         var shortSide = Math.Min(width, height);
         (int Size, int Kbit)[] ladder = [(1080, 5000), (720, 2800), (480, 1400), (360, 800)];
@@ -159,7 +159,7 @@ async Task ConvertAsync(BlobClient input, BlobContainerClient source, BlobContai
             // Die kürzere Seite wird skaliert (auch Hochformat); kleine Quellen werden nicht vergrößert.
             var scaled = Math.Min(size, shortSide) / 2 * 2;
             var scale = width >= height ? $"scale=-2:{scaled}" : $"scale={scaled}:-2";
-            await RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-i", file, "-map", "0:v:0", "-map", "0:a:0?",
+            await RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-i", file, "-map", "0:V:0", "-map", "0:a:0?",
                 "-vf", scale, "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-pix_fmt", "yuv420p",
                 "-b:v", $"{kbit}k", "-maxrate", $"{kbit * 11 / 10}k", "-bufsize", $"{kbit * 2}k",
                 "-force_key_frames", "expr:gte(t,n_forced*4)", "-sc_threshold", "0", "-c:a", "aac", "-b:a", "128k", "-ac", "2",
