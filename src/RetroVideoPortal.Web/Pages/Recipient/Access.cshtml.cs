@@ -4,11 +4,12 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.RateLimiting;
 using RetroVideoPortal.Core;
 using RetroVideoPortal.Infrastructure.Services;
+using RetroVideoPortal.Infrastructure.Storage;
 
 namespace RetroVideoPortal.Web.Pages.Recipient;
 
 [EnableRateLimiting("recipient-code")]
-public sealed class AccessModel(ShareWorkflow workflow, PlaybackSessionService playback, IPortalStore store, IConfiguration configuration, IWebHostEnvironment environment) : PageModel
+public sealed class AccessModel(ShareWorkflow workflow, PlaybackSessionService playback, IPortalStore store, IConfiguration configuration, IWebHostEnvironment environment, HlsService hls) : PageModel
 {
     [BindProperty] public CodeInput Input { get; set; } = new();
     [FromRoute] public string Token { get; set; } = "";
@@ -20,6 +21,7 @@ public sealed class AccessModel(ShareWorkflow workflow, PlaybackSessionService p
     public bool CodeWasRequested { get; private set; }
     public string? ExternalPlayerUrl { get; private set; }
     public string? PlaybackSessionId { get; private set; }
+    public string? HlsUrl { get; private set; }
     public DateTimeOffset PlaybackSasExpiresUtc { get; private set; }
     public int HeartbeatIntervalSeconds { get; } = configuration.GetValue("Playback:HeartbeatSeconds", 10);
     public int RenewalLeadSeconds { get; } = configuration.GetValue("Playback:RenewalLeadSeconds", 60);
@@ -43,6 +45,8 @@ public sealed class AccessModel(ShareWorkflow workflow, PlaybackSessionService p
                     PlaybackSessionId = created.Session.Id;
                     PlaybackSasExpiresUtc = created.SasExpiresUtc;
                     ExternalPlayerUrl = created.SasUri.ToString();
+                    if (await hls.GetStateAsync(video.BlobName, HttpContext.RequestAborted) == HlsState.Ready)
+                        HlsUrl = $"/hls/{Share.Id}/{HlsLayout.MasterPlaylist}";
                 }
                 catch (InvalidOperationException e) { Notice = e.Message; }
             }

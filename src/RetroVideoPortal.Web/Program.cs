@@ -59,6 +59,7 @@ builder.Services.AddSingleton(sp =>
 builder.Services.AddSingleton<TablePortalStore>();
 builder.Services.AddSingleton<IPortalStore>(sp => sp.GetRequiredService<TablePortalStore>());
 builder.Services.AddSingleton<BlobVideoStorage>();
+builder.Services.AddSingleton<HlsService>();
 builder.Services.AddScoped<UploadCoordinator>();
 builder.Services.AddSingleton<IPortalMailSender, SmtpPortalMailSender>();
 builder.Services.AddSingleton(sp => new PortalSecrets(sp.GetRequiredService<IConfiguration>(), builder.Environment.ContentRootPath));
@@ -479,6 +480,21 @@ app.MapGet("/watch/{shareId}", async (string shareId, HttpContext http, ShareWor
     if (video is null) return Results.NotFound();
     var target = await blobs.CreateReadSasAsync(video.BlobName, share.ExpiresUtc, _ => { }, ct);
     return Results.Redirect(target.ToString(), permanent: false, preserveMethod: false);
+}).AllowAnonymous().RequireRateLimiting("general-api");
+
+// HLS: nur die kleinen Playlists laufen über das Portal; Segmente lädt der Browser direkt aus dem Storage.
+app.MapGet("/hls/{shareId}/{**path}", async (string shareId, string path, HttpContext http, ShareWorkflow workflow,
+    IPortalStore store, HlsService hls, CancellationToken ct) =>
+{
+    http.Response.Headers.CacheControl = "private, no-store";
+    var ticket = workflow.ReadAccessTicket(http.Request.Cookies["rvp-recipient"]);
+    if (ticket is null || ticket.Value.ShareId != shareId) return Results.Unauthorized();
+    var share = await store.GetShareAsync(shareId, ct);
+    if (share is null || share.Status != ShareStatus.Active) return Results.StatusCode(StatusCodes.Status410Gone);
+    var video = await store.GetVideoAsync(share.OwnerId, share.VideoVersionId, ct);
+    if (video is null || video.Id != share.VideoVersionId) return Results.NotFound();
+    var playlist = await hls.ReadPlaylistAsync(video.BlobName, path, share.ExpiresUtc, ct);
+    return playlist is null ? Results.NotFound() : Results.Text(playlist, "application/vnd.apple.mpegurl");
 }).AllowAnonymous().RequireRateLimiting("general-api");
 
 app.MapGet("/watch/{shareId}/download", async (string shareId, HttpContext http, ShareWorkflow workflow,

@@ -8,6 +8,7 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_HTTP_PORTS: 8080
       DataDirectory: /data
+      Hls__Enabled: ${HLS_ENABLED:-true}
       Database__Path: /data/portal.db
       Storage__ConnectionString: UseDevelopmentStorage=true;DevelopmentStorageProxyUri=http://azurite
       Storage__PublicBlobEndpoint: http://localhost:${AZURITE_BLOB_PORT:-10000}
@@ -83,6 +84,24 @@ services:
       timeout: 5s
       retries: 10
       start_period: 30s
+
+  transcoder:
+    build:
+      context: .
+      dockerfile: Dockerfile.transcoder
+    restart: unless-stopped
+    environment:
+      Storage__ConnectionString: UseDevelopmentStorage=true;DevelopmentStorageProxyUri=http://azurite
+      Storage__Containers__Finalized: ${STORAGE_FINALIZED_CONTAINER:-videos-private}
+      Hls__IntervalSeconds: ${HLS_INTERVAL_SECONDS:-30}
+      Hls__TimeoutMinutes: ${HLS_TIMEOUT_MINUTES:-180}
+    cpus: ${HLS_CPUS:-4}
+    mem_limit: ${HLS_MEMORY:-3g}
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      azurite:
+        condition: service_healthy
 
   azurite:
     image: mcr.microsoft.com/azure-storage/azurite:3.38.0

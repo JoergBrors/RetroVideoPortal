@@ -15,6 +15,7 @@
     let sending = false;
     let stopped = false;
     let lastPeriodicHeartbeat = 0;
+    let hls = null;
 
     function show(message, error = false) {
         status.textContent = message;
@@ -64,6 +65,7 @@
         stopped = true;
         clearTimeout(timer);
         video.pause();
+        hls?.destroy();
         video.removeAttribute('src');
         video.load();
         show(message, true);
@@ -133,8 +135,32 @@
     window.addEventListener('pagehide', () => { void sendHeartbeat(true); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) void sendHeartbeat(); });
 
-    video.src = video.dataset.source;
-    video.load();
-    scheduleRenewal();
-    show('Direkt-Streaming aktiv · Übertragungs-Bytes: unbekannt');
+    function startProgressive() {
+        video.src = video.dataset.source;
+        video.load();
+        scheduleRenewal();
+        show('Direkt-Streaming aktiv · Übertragungs-Bytes: unbekannt');
+    }
+    // HLS passt die Qualität an die Bandbreite an; bei jedem endgültigen Fehler bleibt die MP4.
+    const hlsUrl = video.dataset.hls;
+    if (hlsUrl && window.Hls?.isSupported()) {
+        hls = new window.Hls({ capLevelToPlayerSize: true });
+        let recovered = false;
+        hls.on(window.Hls.Events.LEVEL_SWITCHED, (_, data) => {
+            const level = hls.levels[data.level];
+            if (level) show('Adaptives Streaming · aktuelle Stufe ' + Math.min(level.width, level.height) + 'p');
+        });
+        hls.on(window.Hls.Events.ERROR, (_, data) => {
+            if (!data.fatal || stopped) return;
+            if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !recovered) { recovered = true; hls.recoverMediaError(); return; }
+            hls.destroy();
+            hls = null;
+            startProgressive();
+        });
+        hls.loadSource(hlsUrl);
+        hls.attachMedia(video);
+    } else {
+        // Ohne Media Source (z. B. älteres iOS) bleibt die MP4 samt SAS-Erneuerung.
+        startProgressive();
+    }
 })();

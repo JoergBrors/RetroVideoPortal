@@ -7,17 +7,20 @@ using RetroVideoPortal.Infrastructure.Storage;
 
 namespace RetroVideoPortal.Web.Pages.Videos;
 
-public sealed class IndexModel(IPortalStore store, BlobVideoStorage blobs, DescriptionBatchService batches, IConfiguration configuration) : PageModel
+public sealed class IndexModel(IPortalStore store, BlobVideoStorage blobs, DescriptionBatchService batches, IConfiguration configuration, HlsService hls) : PageModel
 {
     public string StorageLocation => string.Equals(configuration["Storage:AuthMode"], "Entra", StringComparison.OrdinalIgnoreCase)
         ? $"Azure Storage ({configuration["Storage:AccountName"]})"
         : "Lokaler Storage (Azurite bzw. Connection-String)";
     public IReadOnlyList<VideoVersion> Videos { get; private set; } = [];
     public IReadOnlyDictionary<string, DescriptionJobView> Descriptions { get; private set; } = new Dictionary<string, DescriptionJobView>();
+    public Dictionary<string, HlsState> Streaming { get; } = [];
     public async Task OnGetAsync()
     {
         var owner = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
         Videos = await store.ListVideosAsync(owner, includeArchived: true);
+        if (hls.Enabled)
+            foreach (var video in Videos) Streaming[video.Id] = await hls.GetStateAsync(video.BlobName, HttpContext.RequestAborted);
         Descriptions = (await batches.ListAsync(owner, HttpContext.RequestAborted)).ToDictionary(job => job.VideoId);
     }
     public async Task<IActionResult> OnPostApplyDescriptionAsync(string videoId, CancellationToken ct)

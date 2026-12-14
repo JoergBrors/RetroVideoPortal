@@ -1,6 +1,7 @@
 # ADR-019: Codec-Prüfung, Konvertierung und adaptives Streaming
 
-- Status: Entwurf (Proposed) · keine Umsetzung, keine Freigabe
+- Status: Stufe 3 lokal umgesetzt (Freigabe 2026-12-14, nur Azurite); Stufe 1, Stufe 2 und Azure offen
+- Abweichungen der lokalen Umsetzung: Containername aus dem Blobnamen abgeleitet (kein Datenmodell-Feld); Warteschlange ist der regelmäßige Abgleich mit dem finalen Container; SAS-Laufzeit 1,5 × Videolänge + 15 min (max. 6 h, nie über Freigabeende) ohne Erneuerung; ohne Media Source bleibt die MP4. Bestehende lokale Videos werden nur gelesen und zusätzlich konvertiert.
 - Datum: 2026-12-14
 - Ergänzt: [ADR-010 Videoformate](../../doc/adr/adr-010-videoformate.md), [ADR-013](ADR-013-streaming-und-sas.md), [ADR-018](ADR-018-sas-und-immutable-video-versions.md)
 

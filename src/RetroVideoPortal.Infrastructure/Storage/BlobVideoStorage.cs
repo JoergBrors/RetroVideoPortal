@@ -377,6 +377,23 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
     public Task DeleteThumbnailAsync(string videoBlobName, CancellationToken ct = default) =>
         DeleteAsync(_videoContainer, VideoThumbnails.BlobNameFor(videoBlobName), ct);
 
+    public BlobContainerClient GetContainer(string name) => service.GetBlobContainerClient(name);
+
+    /// <summary>Nur-Lese-SAS für genau einen HLS-Container (kein Auflisten). Nur für Connection-String-Storage.</summary>
+    public Uri CreateContainerReadSas(string containerName, DateTimeOffset expiresUtc)
+    {
+        if (_useEntra || !containerName.StartsWith(HlsLayout.ContainerPrefix, StringComparison.Ordinal))
+            throw new InvalidOperationException("Container-SAS ist nur für lokale HLS-Container vorgesehen.");
+        var sas = new BlobSasBuilder
+        {
+            BlobContainerName = containerName, Resource = "c",
+            StartsOn = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresOn = expiresUtc,
+            Protocol = _requireHttps ? SasProtocol.Https : SasProtocol.HttpsAndHttp
+        };
+        sas.SetPermissions(BlobContainerSasPermissions.Read);
+        return ToBrowserUri(service.GetBlobContainerClient(containerName).GenerateSasUri(sas));
+    }
+
     public BlobClient GetVideoClient(string blobName) => VideoBlob(blobName);
     public string TemporaryContainerName => _temporaryContainer;
     public string VideoContainerName => _videoContainer;
