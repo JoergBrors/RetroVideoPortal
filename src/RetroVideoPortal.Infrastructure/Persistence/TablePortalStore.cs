@@ -129,6 +129,13 @@ public sealed class TablePortalStore(TableServiceClient service) : IPortalStore
         await _videos.UpdateEntityAsync(entity, entity.ETag, TableUpdateMode.Replace, ct);
     }
 
+    public async Task SetVideoDescriptionAsync(string ownerId, string videoId, string description, CancellationToken ct = default)
+    {
+        var entity = (await _videos.GetEntityAsync<VideoEntity>(ownerId, videoId, cancellationToken: ct)).Value;
+        entity.Description = description;
+        await _videos.UpdateEntityAsync(entity, entity.ETag, TableUpdateMode.Replace, ct);
+    }
+
     public async Task<ShareRecord> AddShareAsync(ShareRecord share, CancellationToken ct = default)
     {
         await _shares.AddEntityAsync(ShareEntity.From(share), ct);

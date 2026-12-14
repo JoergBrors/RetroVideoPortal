@@ -58,6 +58,8 @@ services:
       AiDescription__Model: ${AI_DESCRIPTION_MODEL:-gpt-5.6-luna}
       AiDescription__Provider: ${AI_DESCRIPTION_PROVIDER:-OpenAI}
       AiDescription__ApiKey: ${OPENAI_API_KEY:-}
+      AiDescription__BatchEnabled: ${AI_DESCRIPTION_BATCH_ENABLED:-true}
+      AiDescription__BatchIntervalMinutes: ${AI_DESCRIPTION_BATCH_INTERVAL_MINUTES:-10}
       Upload__ProgressReportIntervalMs: ${UPLOAD_PROGRESS_REPORT_INTERVAL_MS:-3000}
       Upload__StatusPollIntervalMs: ${UPLOAD_STATUS_POLL_INTERVAL_MS:-5000}
       Upload__VerificationPollIntervalMs: ${UPLOAD_VERIFICATION_POLL_INTERVAL_MS:-2000}

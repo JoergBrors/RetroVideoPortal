@@ -1,5 +1,9 @@
 # Changelog
 
+## Unveröffentlicht — Bildbeschreibung per OpenAI Batch API
+
+- Videos lassen sich beim Upload für eine gebündelte Beschreibung einreihen (halber Preis, bis 24 h). Ergebnis in der Videobibliothek, Übernahme erst nach Klick. Keine automatische Wiederholung bei unklarer Einreichung.
+
 ## Unveröffentlicht — OpenAI als Anbieter für die Bildbeschreibung
 
 - Neuer Anbieter `OpenAI` (`gpt-5.6-luna`, `detail: low`, `store: false`), standardmäßig weiterhin aus. Standbilder verlassen dabei das System; Zustimmung je Aufruf in Oberfläche und API.

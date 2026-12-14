@@ -285,6 +285,7 @@
     }
     function markUploadCompleted(expectedSize = file?.size || 0) {
         void uploadThumbnail(uploadId);
+        void window.RVP.ai?.queueBatchIfChosen(uploadId, file);
         if (progressTimer) { window.clearTimeout(progressTimer); progressTimer = 0; }
         pollingController?.abort(); pollingController = null;
         const wasSize = file?.size || expectedSize;

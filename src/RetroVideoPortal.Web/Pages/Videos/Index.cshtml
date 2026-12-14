@@ -10,7 +10,17 @@
 <section class="box"><div class="table-wrap"><table><thead><tr><th>Vorschau</th><th>Titel</th><th>Version</th><th>Datei</th><th>Größe</th><th>Upload (UTC)</th><th>ETag</th><th>Status/Aktion</th></tr></thead><tbody>
 @foreach (var video in Model.Videos)
 {
-    <tr><td><img class="video-thumb" src="/api/videos/@video.Id/thumbnail" alt="" width="128" height="72" loading="lazy" onerror="this.hidden=true" /></td><td>@video.Title<br /><span class="muted">@video.Description</span></td><td>v@video.Version</td><td>@video.FileName</td><td>@Model.Size(video.SizeBytes)</td><td>@video.CreatedUtc.ToString("u")</td><td><code>@(video.ETag.Length > 16 ? video.ETag[..16] + "…" : video.ETag)</code><br /><span class="muted">@video.ContentType</span></td><td>@(video.Archived ? "Archiviert" : "Aktiv")
+    <tr><td><img class="video-thumb" src="/api/videos/@video.Id/thumbnail" alt="" width="128" height="72" loading="lazy" onerror="this.hidden=true" /></td><td>@video.Title<br /><span class="muted">@video.Description</span>
+        @if (Model.Descriptions.TryGetValue(video.Id, out var job))
+        {
+            if (job.Status == "Completed")
+            {
+                <p><strong>KI-Vorschlag (nicht verifiziert):</strong> @job.Description</p>
+                <form method="post" asp-page-handler="ApplyDescription"><input type="hidden" name="videoId" value="@video.Id" /><button type="submit">Als Beschreibung übernehmen</button></form>
+            }
+            else if (job.Status == "Failed") { <p class="bad">Batch-Beschreibung fehlgeschlagen: @job.Error</p> }
+            else { <p class="muted">Batch-Beschreibung angefordert (bis zu 24 Stunden).</p> }
+        }</td><td>v@video.Version</td><td>@video.FileName</td><td>@Model.Size(video.SizeBytes)</td><td>@video.CreatedUtc.ToString("u")</td><td><code>@(video.ETag.Length > 16 ? video.ETag[..16] + "…" : video.ETag)</code><br /><span class="muted">@video.ContentType</span></td><td>@(video.Archived ? "Archiviert" : "Aktiv")
         @if (!video.Archived)
         {
             <form method="post" asp-page-handler="Archive"><input type="hidden" name="videoId" value="@video.Id" /><button type="submit">Archivieren</button></form>

@@ -39,7 +39,26 @@
         return Array.from({ length: max }, (_, i) => frames[Math.round(i * (frames.length - 1) / (max - 1 || 1))].blob);
     }
 
-    RVP.ai = { status, describe, pick };
+    /** Reiht ein gespeichertes Video in den OpenAI-Batch ein; Ergebnis erscheint in der Videobibliothek. */
+    async function queueBatch(videoId, blobs) {
+        const images = await Promise.all(blobs.map(toBase64));
+        const response = await client.post('/api/describe/batch/' + encodeURIComponent(videoId), { images, externalConsent: true }, false);
+        if (!response.ok) throw new Error((await RVP.readResponse(response)).error || 'Batch-Auftrag wurde nicht angenommen.');
+    }
+
+    // Wird von upload.js nach erfolgreichem Upload aufgerufen. Bilder werden sofort (synchron) festgehalten.
+    async function queueBatchIfChosen(videoId, file) {
+        const current = RVP.frames?.current, choice = RVP.$('describeBatch');
+        if (!videoId || !choice?.checked || !file || current?.file !== file) return;
+        const blobs = pick(current.result.frames, Number(choice.dataset.maxImages) || 6);
+        const note = RVP.$('describeStatus');
+        try {
+            await queueBatch(videoId, blobs);
+            note.textContent = 'Batch-Beschreibung angefordert. Das Ergebnis erscheint innerhalb von 24 Stunden in der Videobibliothek.';
+        } catch (error) { note.textContent = error.message || 'Batch-Auftrag fehlgeschlagen.'; }
+    }
+
+    RVP.ai = { status, describe, pick, queueBatch, queueBatchIfChosen };
 
     // --- UI (nur wenn das Panel existiert) ---
     const button = RVP.$('describeButton');
@@ -52,6 +71,11 @@
     document.addEventListener('rvp:frames-ready', async () => {
         reset();
         info ??= await status();
+        const batchRow = RVP.$('describeBatchRow');
+        if (batchRow) {
+            batchRow.hidden = !(info?.batchAvailable);
+            RVP.$('describeBatch').dataset.maxImages = info?.maxImages ?? 6;
+        }
         button.hidden = !(info?.enabled);
         if (info) button.textContent = info.localOnly ? 'Beschreibung vorschlagen (lokale KI)' : 'Beschreibung vorschlagen (OpenAI)';
         if (info && !info.enabled) note.textContent = 'KI-Beschreibung ist nicht aktiviert (Administrator: AiDescription:Enabled).';

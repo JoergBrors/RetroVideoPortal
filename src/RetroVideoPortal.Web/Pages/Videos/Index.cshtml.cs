@@ -2,14 +2,31 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using RetroVideoPortal.Core;
+using RetroVideoPortal.Infrastructure.Ai;
 using RetroVideoPortal.Infrastructure.Storage;
 
 namespace RetroVideoPortal.Web.Pages.Videos;
 
-public sealed class IndexModel(IPortalStore store, BlobVideoStorage blobs) : PageModel
+public sealed class IndexModel(IPortalStore store, BlobVideoStorage blobs, DescriptionBatchService batches) : PageModel
 {
     public IReadOnlyList<VideoVersion> Videos { get; private set; } = [];
-    public async Task OnGetAsync() => Videos = await store.ListVideosAsync(User.FindFirstValue(ClaimTypes.NameIdentifier)!, includeArchived: true);
+    public IReadOnlyDictionary<string, DescriptionJobView> Descriptions { get; private set; } = new Dictionary<string, DescriptionJobView>();
+    public async Task OnGetAsync()
+    {
+        var owner = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+        Videos = await store.ListVideosAsync(owner, includeArchived: true);
+        Descriptions = (await batches.ListAsync(owner, HttpContext.RequestAborted)).ToDictionary(job => job.VideoId);
+    }
+    public async Task<IActionResult> OnPostApplyDescriptionAsync(string videoId, CancellationToken ct)
+    {
+        var owner = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+        var job = (await batches.ListAsync(owner, ct)).FirstOrDefault(x => x.VideoId == videoId && x.Status == "Completed");
+        if (job is null || await store.GetVideoAsync(owner, videoId, ct) is null) return NotFound();
+        await store.SetVideoDescriptionAsync(owner, videoId, job.Description, ct);
+        await batches.RemoveAsync(owner, videoId, ct);
+        TempData["VideoMessage"] = "KI-Vorschlag als Beschreibung übernommen.";
+        return RedirectToPage();
+    }
     public async Task<IActionResult> OnPostArchiveAsync(string videoId)
     {
         await store.SetVideoArchivedAsync(User.FindFirstValue(ClaimTypes.NameIdentifier)!, videoId, true);
@@ -25,6 +42,7 @@ public sealed class IndexModel(IPortalStore store, BlobVideoStorage blobs) : Pag
                 await store.RevokeShareAsync(share.Id, ct);
         await blobs.DeleteAsync(blobs.VideoContainerName, video.BlobName, ct);
         await blobs.DeleteThumbnailAsync(video.BlobName, ct);
+        await batches.RemoveAsync(owner, videoId, ct);
         await store.DeleteVideoAsync(owner, videoId, ct);
         TempData["VideoMessage"] = "Video und zugehörige aktive Freigaben wurden gelöscht.";
         return RedirectToPage();

@@ -138,6 +138,19 @@ else
     })
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false });
 builder.Services.AddScoped<ImageDescriptionService>();
+builder.Services.AddHttpClient(DescriptionBatchService.HttpClientName, (sp, client) =>
+    {
+        var settings = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AiDescriptionSettings>>().Value;
+        client.BaseAddress = OpenAiImageDescriptionProvider.BaseAddress;
+        client.Timeout = TimeSpan.FromSeconds(settings.TimeoutSeconds);
+        if (!string.IsNullOrWhiteSpace(settings.ApiKey))
+            client.DefaultRequestHeaders.Authorization = new("Bearer", settings.ApiKey.Trim());
+    })
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+builder.Services.AddSingleton(sp => new DescriptionBatchService(sp.GetRequiredService<IHttpClientFactory>(),
+    sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AiDescriptionSettings>>(), Path.Combine(dataDirectory, "ai-batch"),
+    sp.GetRequiredService<ILogger<DescriptionBatchService>>()));
+builder.Services.AddHostedService<DescriptionBatchWorker>();
 builder.Services.AddRazorPages(options =>
 {
     options.Conventions.AuthorizeFolder("/Admin", "Administrator");
@@ -301,21 +314,41 @@ RouteGroupBuilder UploaderGroup(string prefix) => app.MapGroup(prefix)
         return await next(context);
     });
 var uploadApi = UploaderGroup("/api/uploads");
+static bool TryDecodeImages(DescribeImagesRequest request, out List<byte[]> images)
+{
+    images = [];
+    if (request.Images is null || request.Images.Count > 12) return false;
+    foreach (var encoded in request.Images)
+    {
+        if (encoded is null || encoded.Length > 360_000) return false;
+        try { images.Add(Convert.FromBase64String(encoded)); }
+        catch (FormatException) { return false; }
+    }
+    return true;
+}
 var videosApi = UploaderGroup("/api/videos");
 
 // Vorschaubilder: kleine, vom Browser erzeugte JPEGs (keine Videodaten), nur für den Besitzer.
 // KI-Beschreibung einzelner Standbilder: standardmäßig aus; lokal (Ollama) oder OpenAI mit Einwilligung je Aufruf. Ergebnis ist ein unverifizierter Vorschlag.
 var describeApi = UploaderGroup("/api/describe");
 describeApi.MapGet("/status", (ImageDescriptionService ai) => Results.Ok(ai.Status)).RequireRateLimiting("general-api");
+// Batch: Auftrag je Video einreihen (halber Preis, Ergebnis bis 24 h in der Videobibliothek).
+describeApi.MapGet("/batch", async (HttpContext http, DescriptionBatchService batches, CancellationToken ct) =>
+    Results.Ok(await batches.ListAsync(OwnerId(http), ct))).RequireRateLimiting("general-api");
+describeApi.MapPost("/batch/{videoId}", async (string videoId, DescribeImagesRequest request, HttpContext http,
+    IPortalStore store, DescriptionBatchService batches, CancellationToken ct) =>
+{
+    if (await store.GetVideoAsync(OwnerId(http), videoId, ct) is null) return Results.NotFound();
+    if (!TryDecodeImages(request, out var images)) return Results.BadRequest(new { error = "Ungültige oder zu große Bilddaten.", code = "INVALID_IMAGE" });
+    try { return Results.Accepted("/api/describe/batch", await batches.EnqueueAsync(OwnerId(http), videoId, images, request.ExternalConsent, ct)); }
+    catch (AiDescriptionDisabledException) { return Results.Json(new { error = "Die Batch-Beschreibung ist nicht aktiviert.", code = "AI_DISABLED" }, statusCode: StatusCodes.Status503ServiceUnavailable); }
+    catch (AiDescriptionConsentException e) { return Results.BadRequest(new { error = e.Message, code = "AI_CONSENT_REQUIRED" }); }
+    catch (InvalidDataException e) { return Results.BadRequest(new { error = e.Message, code = "INVALID_IMAGE" }); }
+}).RequireRateLimiting("ai-describe");
+
 describeApi.MapPost("", async (DescribeImagesRequest request, HttpContext http, ImageDescriptionService ai, CancellationToken ct) =>
 {
-    var images = new List<byte[]>();
-    foreach (var encoded in request.Images ?? [])
-    {
-        if (encoded is null || encoded.Length > 360_000) return Results.BadRequest(new { error = "Ein Bild ist zu groß.", code = "INVALID_IMAGE" });
-        try { images.Add(Convert.FromBase64String(encoded)); }
-        catch (FormatException) { return Results.BadRequest(new { error = "Ungültige Bilddaten.", code = "INVALID_IMAGE" }); }
-    }
+    if (!TryDecodeImages(request, out var images)) return Results.BadRequest(new { error = "Ungültige oder zu große Bilddaten.", code = "INVALID_IMAGE" });
     try { return Results.Ok(await ai.DescribeAsync(images, ct, request.ExternalConsent)); }
     catch (AiDescriptionConsentException e) { return Results.BadRequest(new { error = e.Message, code = "AI_CONSENT_REQUIRED" }); }
     catch (AiDescriptionDisabledException) { return Results.Json(new { error = "Die KI-Beschreibung ist nicht aktiviert.", code = "AI_DISABLED" }, statusCode: StatusCodes.Status503ServiceUnavailable); }

@@ -29,6 +29,13 @@ public sealed class AiDescriptionSettings
     [Range(0.1, 10.0)] public double EurPerUsd { get; set; } = 1.0;
     [Range(0.0001, 1.0)] public double MaxCostPerImageEur { get; set; } = 0.002;
 
+    /// <summary>Batch API: halber Preis, Ergebnis innerhalb von 24 Stunden.</summary>
+    public bool BatchEnabled { get; set; } = true;
+    [Range(1, 1440)] public int BatchIntervalMinutes { get; set; } = 10;
+    [Range(1, 500)] public int BatchMaxRequests { get; set; } = 50;
+    [Range(1, 500)] public int BatchMaxQueuedPerUser { get; set; } = 20;
+    [Range(0.0, 1.0)] public double BatchPriceFactor { get; set; } = 0.5;
+
     public bool IsExternal => Provider == "OpenAI";
     public bool IsUsable() => IsExternal ? !string.IsNullOrWhiteSpace(ApiKey) && IsWithinBudget() : IsEndpointAllowed();
 
@@ -53,7 +60,7 @@ public sealed class AiDescriptionSettings
 }
 
 public sealed record DescribeImagesRequest(IReadOnlyList<string> Images, bool ExternalConsent = false);
-public sealed record ImageDescriptionStatus(bool Enabled, string Model, int MaxImages, bool LocalOnly, string Provider);
+public sealed record ImageDescriptionStatus(bool Enabled, string Model, int MaxImages, bool LocalOnly, string Provider, bool BatchAvailable);
 public sealed record ImageDescriptionResult(string Title, string Description, string Model, int ImageCount,
     string Source = "AiSuggestion", bool Verified = false);
 
@@ -147,7 +154,7 @@ public sealed partial class ImageDescriptionService(IImageDescriptionProvider pr
 
     public ImageDescriptionStatus Status
     {
-        get { var s = options.Value; return new(s.Enabled && s.IsUsable(), s.Model, s.MaxImages, LocalOnly: !s.IsExternal, s.Provider); }
+        get { var s = options.Value; return new(s.Enabled && s.IsUsable(), s.Model, s.MaxImages, LocalOnly: !s.IsExternal, s.Provider, s.Enabled && s.IsExternal && s.BatchEnabled && s.IsUsable()); }
     }
 
     public async Task<ImageDescriptionResult> DescribeAsync(IReadOnlyList<byte[]> images, CancellationToken ct, bool externalConsent = false)
