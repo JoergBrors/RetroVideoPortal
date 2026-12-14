@@ -144,7 +144,17 @@
     // HLS passt die Qualität an die Bandbreite an; bei jedem endgültigen Fehler bleibt die MP4.
     const hlsUrl = video.dataset.hls;
     if (hlsUrl && window.Hls?.isSupported()) {
-        hls = new window.Hls({ capLevelToPlayerSize: true });
+        // Großer Vorlauf gegen Schwankungen der Leitung; vorsichtiger Start, damit nicht zuerst eine hohe Stufe lädt.
+        hls = new window.Hls({
+            capLevelToPlayerSize: true,
+            maxBufferLength: 90,
+            maxMaxBufferLength: 300,
+            maxBufferSize: 150 * 1000 * 1000,
+            backBufferLength: 30,
+            abrEwmaDefaultEstimate: 500000,
+            abrBandWidthFactor: 0.8,
+            abrBandWidthUpFactor: 0.6
+        });
         let recovered = false;
         hls.on(window.Hls.Events.LEVEL_SWITCHED, (_, data) => {
             const level = hls.levels[data.level];

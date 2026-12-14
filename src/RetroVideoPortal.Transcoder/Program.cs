@@ -147,9 +147,9 @@ async Task ConvertAsync(BlobClient input, BlobContainerClient source, BlobContai
         var probe = (await RunAsync("ffprobe", ["-v", "error", "-select_streams", "V:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", file], limit.Token)).Trim().Split(',');
         var (width, height) = (int.Parse(probe[0]), int.Parse(probe[1]));
         var shortSide = Math.Min(width, height);
-        (int Size, int Kbit)[] ladder = [(1080, 5000), (720, 2800), (480, 1400), (360, 800)];
+        (int Size, int Kbit)[] ladder = [(1080, 5000), (720, 2800), (480, 1400), (360, 800), (240, 350)];
         var rungs = ladder.Where(rung => rung.Size <= shortSide).ToList();
-        if (rungs.Count == 0) rungs.Add((360, 800));
+        if (rungs.Count == 0) rungs.Add((240, 350));
 
         var duration = await DurationAsync(file, limit.Token);
         var master = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:7\n");
