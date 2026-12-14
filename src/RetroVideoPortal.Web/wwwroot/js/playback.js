@@ -155,7 +155,7 @@
         const target = () => Math.max(0, Math.min(minimumBufferSeconds, (video.duration || minimumBufferSeconds) - video.currentTime - 1));
         const kbit = value => Math.round(value / 1000).toLocaleString('de-DE') + ' kbit/s';
         function update() {
-            if (stopped || !hls) { info.hidden = true; holding = false; return; }
+            if (stopped || !hls) { info.hidden = true; document.getElementById('playlistInfo').hidden = true; holding = false; return; }
             // Die Stufe an der Abspielposition; die zuletzt geladene kann schon eine andere sein.
             const level = hls.levels[hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel];
             const ahead = bufferedAhead();
@@ -169,6 +169,16 @@
             if (hls.bandwidthEstimate) parts.push('Leitung geschätzt ' + kbit(hls.bandwidthEstimate));
             info.textContent = parts.join(' · ');
             info.hidden = false;
+            // Die Playlist der laufenden Stufe; sie enthält befristete Segment-Links wie der Streaming-Link.
+            if (level?.uri) {
+                const url = new URL(level.uri, window.location.href);
+                const name = url.pathname.split('/').slice(-2).join('/');
+                const link = document.getElementById('playlistLink');
+                link.href = url.href;
+                link.download = name.replace('/', '-');
+                link.textContent = 'Playlist ' + name + ' herunterladen';
+                document.getElementById('playlistInfo').hidden = false;
+            }
             if (holding) show('Langsame Verbindung: Puffer wird gefüllt (' + Math.floor(ahead) + ' von ' + Math.ceil(target()) + ' s). „Abspielen“ startet sofort.');
         }
         video.addEventListener('waiting', () => {
