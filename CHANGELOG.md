@@ -3,6 +3,7 @@
 ## Unveröffentlicht — Uploadfehler bei gemischter Speicherkonfiguration
 
 - Azure-Endpunkt bei lokal signierter SAS wird mit verständlicher Meldung abgelehnt, statt unbrauchbare Upload-Links auszugeben.
+- Beim Wechsel zwischen Azure und lokalem Storage wechselt der öffentliche Blob-Endpunkt mit; die Videobibliothek zeigt den Speicherort.
 - Nach dem ersten endgültigen Blockfehler stoppt der Browser alle Uploads; vorher wurden alle restlichen Blöcke weiter gesendet.
 
 ## Unveröffentlicht — Bildbeschreibung per OpenAI Batch API

@@ -4,6 +4,7 @@
     ViewData["Title"] = "Videobibliothek";
 }
 <h1>Eigene Videoversionen</h1>
+<p><strong>Speicherort:</strong> @Model.StorageLocation. Angezeigt werden nur die Videos, die dort liegen.</p>
 <p>Freigegebene Videoversionen werden nicht überschrieben. Archivierte Dateien bleiben für bereits bestehende Freigaben erreichbar, bis diese ablaufen oder widerrufen werden.</p>
 @if (TempData["VideoMessage"] is string message) { <p class="ok" role="status">@message</p> }
 <p><a class="button" asp-page="/Upload/Index">MP4 hochladen</a></p>

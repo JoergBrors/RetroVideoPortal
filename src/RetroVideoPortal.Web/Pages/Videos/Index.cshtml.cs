@@ -7,8 +7,11 @@ using RetroVideoPortal.Infrastructure.Storage;
 
 namespace RetroVideoPortal.Web.Pages.Videos;
 
-public sealed class IndexModel(IPortalStore store, BlobVideoStorage blobs, DescriptionBatchService batches) : PageModel
+public sealed class IndexModel(IPortalStore store, BlobVideoStorage blobs, DescriptionBatchService batches, IConfiguration configuration) : PageModel
 {
+    public string StorageLocation => string.Equals(configuration["Storage:AuthMode"], "Entra", StringComparison.OrdinalIgnoreCase)
+        ? $"Azure Storage ({configuration["Storage:AccountName"]})"
+        : "Lokaler Storage (Azurite bzw. Connection-String)";
     public IReadOnlyList<VideoVersion> Videos { get; private set; } = [];
     public IReadOnlyDictionary<string, DescriptionJobView> Descriptions { get; private set; } = new Dictionary<string, DescriptionJobView>();
     public async Task OnGetAsync()

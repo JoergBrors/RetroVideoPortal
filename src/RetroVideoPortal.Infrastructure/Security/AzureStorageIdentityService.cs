@@ -208,6 +208,13 @@ public sealed class AzureStorageIdentityService(IConfiguration configuration, ID
         var storage = root["Storage"] as JsonObject ?? new JsonObject();
         root["Storage"] = storage;
         storage["AuthMode"] = mode;
+        // Der browsersichtbare Endpunkt gehört zum Speicher: in Azure der Blob-Endpunkt des Kontos, lokal
+        // wieder der Wert aus der Umgebung (die Admin-Datei würde ihn sonst überschreiben).
+        if (mode == "Entra" && storage["BlobEndpoint"]?.GetValue<string>() is { Length: > 0 } blobEndpoint)
+            storage["PublicBlobEndpoint"] = blobEndpoint;
+        else if (mode == "ConnectionString" && Uri.TryCreate(storage["PublicBlobEndpoint"]?.GetValue<string>(), UriKind.Absolute, out var current) &&
+                 current.Host.Contains(".blob.core.", StringComparison.OrdinalIgnoreCase))
+            storage.Remove("PublicBlobEndpoint");
         await WriteSettingsAsync(path, root, ct);
     }
 
