@@ -16,8 +16,9 @@ public sealed class HlsService(BlobVideoStorage blobs, IConfiguration configurat
     public async Task<HlsState> GetStateAsync(string videoBlobName, CancellationToken ct = default)
     {
         if (!Enabled) return HlsState.Disabled;
+        var output = blobs.GetContainer(await blobs.ResolveHlsContainerAsync(videoBlobName, HlsLayout.CurrentPointer, ct));
+        if (await output.GetBlobClient(HlsLayout.MasterPlaylist).ExistsAsync(ct)) return HlsState.Ready;
         var container = blobs.GetContainer(HlsLayout.ContainerFor(videoBlobName));
-        if (await container.GetBlobClient(HlsLayout.MasterPlaylist).ExistsAsync(ct)) return HlsState.Ready;
         return await container.GetBlobClient(HlsLayout.FailedMarker).ExistsAsync(ct) ? HlsState.Failed : HlsState.Pending;
     }
 
@@ -43,7 +44,7 @@ public sealed class HlsService(BlobVideoStorage blobs, IConfiguration configurat
 
     /// <summary>Ob die schnell erzeugte MP4 eines WMV-Films schon abspielbar ist.</summary>
     public async Task<bool> HasPlayableCopyAsync(string videoBlobName, CancellationToken ct = default) =>
-        Enabled && await blobs.GetContainer(HlsLayout.ContainerFor(videoBlobName)).GetBlobClient(MediaFormats.PlayableCopy).ExistsAsync(ct);
+        Enabled && await blobs.GetContainer(await blobs.ResolveHlsContainerAsync(videoBlobName, HlsLayout.PlayablePointer, ct)).GetBlobClient(MediaFormats.PlayableCopy).ExistsAsync(ct);
 
     /// <summary>
     /// Playlist für den Player. Die Container-SAS ist nur lesend, gilt für genau diesen Film und läuft
@@ -52,7 +53,7 @@ public sealed class HlsService(BlobVideoStorage blobs, IConfiguration configurat
     public async Task<string?> ReadPlaylistAsync(string videoBlobName, string path, DateTimeOffset shareExpiresUtc, CancellationToken ct = default)
     {
         if (!Enabled || !HlsLayout.IsPlaylistPath(path)) return null;
-        var name = HlsLayout.ContainerFor(videoBlobName);
+        var name = await blobs.ResolveHlsContainerAsync(videoBlobName, HlsLayout.CurrentPointer, ct);
         var container = blobs.GetContainer(name);
         try
         {

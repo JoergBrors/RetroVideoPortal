@@ -69,6 +69,11 @@ builder.Services.AddSingleton<IDocumentStore<TranscodeJob>>(sp => new TableDocum
 builder.Services.AddSingleton<IDocumentStore<WorkerRecord>>(sp => new TableDocumentStore<WorkerRecord>(sp.GetRequiredService<TableServiceClient>(), "TranscodeWorkers"));
 builder.Services.AddSingleton<TranscodeJobQueue>();
 builder.Services.AddSingleton<WorkerRegistry>();
+if (workerApiEnabled)
+{
+    builder.Services.AddSingleton<TranscodePublisher>();
+    builder.Services.AddHostedService<TranscodeMaintenanceService>();
+}
 builder.Services.AddScoped<UploadCoordinator>();
 builder.Services.AddSingleton<IPortalMailSender, SmtpPortalMailSender>();
 builder.Services.AddSingleton(sp => new PortalSecrets(sp.GetRequiredService<IConfiguration>(), builder.Environment.ContentRootPath));

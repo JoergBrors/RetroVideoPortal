@@ -18,7 +18,7 @@ bei 4 CPUs einschließlich Upload nach Azurite, während auf demselben Rechner w
 ## Zielbild und Reihenfolge
 
 1. P1 (umgesetzt, standardmäßig aus): Jobmodell, ETag-Übernahme, Leases, Fencing, Maschinenidentität, Worker-API, Betriebsarten, Job beim Upload-Abschluss. Die API ist über HTTP mit Speicher im Arbeitsspeicher getestet, nicht gegen Table Storage.
-2. P2: Docker-Worker nutzt die API, Bootstrap-Registrierung, eigenes Volume, kein Portalvolume mehr. Der Storage-Abgleich bleibt als Recovery für Jobs, deren Anlage fehlschlug.
+2. P2 (umgesetzt, siehe unten): Docker-Worker nutzt die API, Bootstrap-Registrierung, eigenes Volume, kein Portalvolume mehr. Der Storage-Abgleich bleibt als Recovery für Jobs, deren Anlage fehlschlug.
 3. P6 ist Voraussetzung für die Trennung in P2: ohne jobbezogene SAS hätte der Worker keinen Storage-Zugriff. Die SAS-Ausgabe (`/jobs/{id}/credentials`) wird daher mit P2 umgesetzt.
 
 ## Worker-API v1 (`/api/workers/v1`, nur mit `Workers:ApiEnabled=true`)
@@ -29,6 +29,19 @@ bei 4 CPUs einschließlich Upload nach Azurite, während auf demselben Rechner w
 `Workers:Mode`: `Local` (Standard), `Hybrid`, `RemoteOnly`; wird bei jeder Übernahme neu gelesen, laufende Jobs bleiben bestehen.
 Ein Job erhält beim Anlegen das Profil `Legacy` (entspricht dem bisherigen Konverter) als Momentaufnahme.
 
+## P2: Docker-Worker
+
+- Bootstrap: Das Portal legt einen 30 Minuten gültigen Einmalcode im Volume `worker-bootstrap` ab (Worker liest nur). Der Schlüssel liegt im Volume `worker-identity`. Gesperrte oder widerrufene Worker erhalten keinen neuen Code.
+- SAS je Auftrag: Blob-SAS lesend auf die Quelle, Container-SAS (Create/Write) auf `hls-<Hash aus Quelle und Generation>`. Gültig für die Auftragsdauer plus 15 Minuten; ein Widerruf wirkt nicht rückwirkend.
+- Veröffentlichung: Das Portal prüft Playlists, Init- und Segmentdateien auf Vorhandensein und Größe und schreibt dann `current.txt` bzw. `playable.txt` in den Grundcontainer. Ohne Zeiger gilt die bisherige Ablage.
+- Auftragsarten `mp4` (nur WMV) und `hls`; der Worker hat dafür zwei Kanäle.
+- Recovery: Das Portal legt alle 30 s fehlende Aufträge an und entfernt Ausgaben gelöschter Videos.
+
+Am 2026-12-14 in einem getrennten Compose-Projekt mit synthetischen Filmen geprüft: Registrierung, WMV zu MP4 und HLS, MP4 zu HLS,
+defekte Datei, Löschen, Worker-Neustart. Nicht geprüft: Azure-Storage, Upload und Wiedergabe über die Oberfläche, Abbruch mitten im Auftrag.
+
+Offen aus P2: Ausgaben abgebrochener Versuche bleiben bis zum Löschen des Videos liegen; `WORKER_NAME`, `WORKER_MAX_JOBS` und Cache-Grenzen folgen mit P3.
+
 ## Entscheidungen
 
 - Jobs und Worker liegen als JSON-Dokument mit ETag in Azure Table Storage; keine zusätzliche Infrastruktur.
@@ -37,5 +50,4 @@ Ein Job erhält beim Anlegen das Profil `Legacy` (entspricht dem bisherigen Konv
 
 ## Offen
 
-- `complete` prüft noch keine Ausgabe und veröffentlicht nichts (kommt mit der Generationsumschaltung in P2).
 - Verwaltungsoberfläche zum Anlegen und Widerrufen von Workern (P5); bis dahin gibt es keinen Weg, produktiv Codes zu erzeugen.

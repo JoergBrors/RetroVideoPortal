@@ -26,6 +26,14 @@ public static partial class HlsLayout
     }
 
     public const string SourceMetadata = "rvpsource";
+    /// <summary>Zeiger im Grundcontainer auf den veröffentlichten Ausgabecontainer (nur das Portal schreibt ihn).</summary>
+    public const string CurrentPointer = "current.txt";
+    public const string PlayablePointer = "playable.txt";
+    public const string Thumbnail = "thumb.jpg";
+
+    /// <summary>Eigener Container je Job-Übernahme, damit ein Worker nur seine Ausgabe beschreiben kann.</summary>
+    public static string GenerationContainerFor(string videoBlobName, string generation) =>
+        ContainerFor(videoBlobName + "\n" + generation);
 
     /// <summary>Aus dem Blobnamen abgeleitet, damit weder Datenmodell noch Bestandsdaten geändert werden.</summary>
     public static string ContainerFor(string videoBlobName) =>

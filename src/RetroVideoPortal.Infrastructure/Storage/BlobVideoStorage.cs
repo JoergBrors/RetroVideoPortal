@@ -197,7 +197,7 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
         // WMV kann kein Browser abspielen: Wiedergabe nutzt die MP4-Kopie des Konverters, Download das Original.
         var containerName = _videoContainer;
         var blobName = videoBlobName;
-        if (!download && MediaFormats.IsWmv(videoBlobName)) (containerName, blobName) = (HlsLayout.ContainerFor(videoBlobName), MediaFormats.PlayableCopy);
+        if (!download && MediaFormats.IsWmv(videoBlobName)) (containerName, blobName) = (await ResolveHlsContainerAsync(videoBlobName, HlsLayout.PlayablePointer, ct), MediaFormats.PlayableCopy);
         var sas = new BlobSasBuilder
         {
             BlobContainerName = containerName,
@@ -400,6 +400,35 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
         if (!_useEntra) return ToBrowserUri(container.GenerateSasUri(sas));
         var key = (await service.GetUserDelegationKeyAsync(sas.StartsOn, sas.ExpiresOn, ct)).Value;
         return ToBrowserUri(container.GenerateUserDelegationSasUri(sas, key));
+    }
+
+    /// <summary>Veröffentlichter Ausgabecontainer; ohne Zeiger der Grundcontainer des bisherigen Konverters.</summary>
+    public async Task<string> ResolveHlsContainerAsync(string videoBlobName, string pointer, CancellationToken ct = default)
+    {
+        var fallback = HlsLayout.ContainerFor(videoBlobName);
+        try
+        {
+            var name = (await service.GetBlobContainerClient(fallback).GetBlobClient(pointer).DownloadContentAsync(ct)).Value.Content.ToString();
+            return name.Length == fallback.Length && name.StartsWith(HlsLayout.ContainerPrefix, StringComparison.Ordinal) && name[HlsLayout.ContainerPrefix.Length..].All(Uri.IsHexDigit) ? name : fallback;
+        }
+        catch (Azure.RequestFailedException e) when (e.Status == 404) { return fallback; }
+    }
+
+    /// <summary>SAS für genau einen Konvertierungsauftrag: Quelle lesen, Ausgabecontainer beschreiben.</summary>
+    public async Task<(Uri Source, Uri Output)> CreateTranscodeSasAsync(string videoBlobName, string outputContainer, DateTimeOffset expiresUtc, bool forBrowserHost, CancellationToken ct = default)
+    {
+        if (!outputContainer.StartsWith(HlsLayout.ContainerPrefix, StringComparison.Ordinal)) throw new InvalidOperationException("Ungültiger Ausgabecontainer.");
+        var protocol = _requireHttps ? SasProtocol.Https : SasProtocol.HttpsAndHttp;
+        var starts = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var read = new BlobSasBuilder { BlobContainerName = _videoContainer, BlobName = videoBlobName, Resource = "b", StartsOn = starts, ExpiresOn = expiresUtc, Protocol = protocol };
+        read.SetPermissions(BlobSasPermissions.Read);
+        var source = await GenerateSasUriAsync(VideoBlob(videoBlobName), read, ct);
+        var write = new BlobSasBuilder { BlobContainerName = outputContainer, Resource = "c", StartsOn = starts, ExpiresOn = expiresUtc, Protocol = protocol };
+        write.SetPermissions(BlobContainerSasPermissions.Create | BlobContainerSasPermissions.Write);
+        var container = service.GetBlobContainerClient(outputContainer);
+        var output = !_useEntra ? container.GenerateSasUri(write)
+            : container.GenerateUserDelegationSasUri(write, (await service.GetUserDelegationKeyAsync(starts, expiresUtc, ct)).Value);
+        return forBrowserHost ? (ToBrowserUri(source), ToBrowserUri(output)) : (source, output);
     }
 
     public BlobClient GetVideoClient(string blobName) => VideoBlob(blobName);

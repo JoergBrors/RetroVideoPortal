@@ -3,6 +3,7 @@ using RetroVideoPortal.Infrastructure.Workers;
 
 namespace RetroVideoPortal.Web;
 
+public sealed record JobClaimRequest(string[]? JobTypes);
 public sealed record WorkerRegisterRequest(string WorkerId, string Code);
 public sealed record WorkerHeartbeatRequest(string? Platform, string? Version, string? Encoders);
 public sealed record JobReportRequest(long FencingToken, string? Stage, int Progress);
@@ -48,13 +49,15 @@ public static class WorkerApi
                 PollIntervalSeconds = Math.Clamp(config.GetValue("Workers:PollIntervalSeconds", 10), 2, 300)
             }));
 
-        api.MapPost("/jobs/claim", async (HttpContext http, WorkerRegistry registry, TranscodeJobQueue queue, IConfiguration config, CancellationToken ct) =>
+        api.MapPost("/jobs/claim", async (JobClaimRequest? request, HttpContext http, WorkerRegistry registry, TranscodeJobQueue queue, IConfiguration config, CancellationToken ct) =>
         {
             if (await Authenticate(http, registry, ct) is not { } worker) return Results.Unauthorized();
             if (worker.Draining || !WorkerModes.Allows(Mode(config), worker.IsLocal)) return Results.NoContent();
-            var job = await queue.ClaimAsync(worker.WorkerId, WorkerStorage.Identity(config), ct);
+            // HLS_AZURE_ENABLED=false: keine Konvertierung gegen den Azure-Storage.
+            if (WorkerStorage.Identity(config).StartsWith("azure:", StringComparison.Ordinal) && !config.GetValue("Workers:AzureEnabled", true)) return Results.NoContent();
+            var job = await queue.ClaimAsync(worker.WorkerId, WorkerStorage.Identity(config), ct, request?.JobTypes);
             // Ohne Besitzerkennung: der Worker braucht sie nicht.
-            return job is null ? Results.NoContent() : Results.Ok(new { job.JobId, job.FencingToken, job.SourceETag, job.OutputGeneration, job.LeaseExpiresUtc });
+            return job is null ? Results.NoContent() : Results.Ok(new { job.JobId, job.JobType, job.FencingToken, job.SourceETag, job.OutputGeneration, job.LeaseExpiresUtc });
         });
 
         api.MapPost("/jobs/{id}/start", async (string id, JobTokenRequest request, HttpContext http, WorkerRegistry registry, TranscodeJobQueue queue, CancellationToken ct) =>
@@ -72,17 +75,39 @@ public static class WorkerApi
                 : Results.Ok(new { job.JobId, job.JobType, job.SourceBlob, job.SourceETag, job.OutputGeneration, job.ConfigurationVersion, job.ConfigurationSnapshot });
         });
 
+        api.MapPost("/jobs/{id}/credentials", async (string id, JobTokenRequest request, HttpContext http, WorkerRegistry registry, IServiceProvider services, CancellationToken ct) =>
+        {
+            if (await Authenticate(http, registry, ct) is not { } worker) return Results.Unauthorized();
+            return await services.GetRequiredService<TranscodePublisher>().CredentialsAsync(id, worker, request.FencingToken, ct) is { } credentials
+                ? Results.Ok(credentials) : Results.Conflict();
+        });
+
         api.MapPost("/jobs/{id}/progress", async (string id, JobReportRequest request, HttpContext http, WorkerRegistry registry, TranscodeJobQueue queue, CancellationToken ct) =>
             await Authenticate(http, registry, ct) is not { } worker ? Results.Unauthorized()
-            : Result(await queue.ReportAsync(id, worker.WorkerId, request.FencingToken, request.Stage ?? "", request.Progress, ct)));
+            : Result(await ReportAsync(id, worker.WorkerId, request, queue, http.RequestServices.GetService<TranscodePublisher>(), ct)));
 
         api.MapPost("/jobs/{id}/complete", async (string id, JobTokenRequest request, HttpContext http, WorkerRegistry registry, TranscodeJobQueue queue, CancellationToken ct) =>
-            await Authenticate(http, registry, ct) is not { } worker ? Results.Unauthorized()
-            : Result(await queue.CompleteAsync(id, worker.WorkerId, request.FencingToken, ct)));
+        {
+            if (await Authenticate(http, registry, ct) is not { } worker) return Results.Unauthorized();
+            // Ohne Publisher (reine API-Tests) gibt es keine Ausgabe zu prüfen.
+            if (http.RequestServices.GetService<TranscodePublisher>() is { } publisher)
+            {
+                if (await queue.RenewAsync(id, worker.WorkerId, request.FencingToken, ct) is not { } job) return Results.Conflict();
+                if (!await publisher.PublishAsync(job, ct)) return Results.UnprocessableEntity();
+            }
+            return Result(await queue.CompleteAsync(id, worker.WorkerId, request.FencingToken, ct));
+        });
 
         api.MapPost("/jobs/{id}/fail", async (string id, JobFailRequest request, HttpContext http, WorkerRegistry registry, TranscodeJobQueue queue, CancellationToken ct) =>
             await Authenticate(http, registry, ct) is not { } worker ? Results.Unauthorized()
             : Result(await queue.FailAsync(id, worker.WorkerId, request.FencingToken, request.Error ?? "", request.Retry, ct)));
+    }
+
+    private static async Task<TranscodeJob?> ReportAsync(string id, string workerId, JobReportRequest request, TranscodeJobQueue queue, TranscodePublisher? publisher, CancellationToken ct)
+    {
+        var job = await queue.ReportAsync(id, workerId, request.FencingToken, request.Stage ?? "", request.Progress, ct);
+        if (job is not null && publisher is not null) await publisher.WriteStatusAsync(job, ct);
+        return job;
     }
 
     private static WorkerMode Mode(IConfiguration config) => WorkerModes.Parse(config["Workers:Mode"]);

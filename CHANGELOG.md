@@ -1,5 +1,12 @@
 # Changelog
 
+## Unveröffentlicht — Verteilter Transcoder, Paket P2 (Docker-Worker über die API)
+
+- Der Docker-Konverter holt Aufträge über die Portal-API, registriert sich selbst und braucht weder Portalvolume noch Storage-Schlüssel.
+- Zugriff nur je Auftrag: Quelle lesen, neuen Ausgabecontainer beschreiben. Das Portal prüft die Ausgabe und schaltet sie erst dann frei.
+- WMV: die schnelle MP4 ist ein eigener Auftrag und wartet nicht hinter langen Konvertierungen.
+- `HLS_INTERVAL_SECONDS` gilt nur noch für den bisherigen Konverter (`docker-compose.legacy-transcoder.yml`).
+
 ## Unveröffentlicht — Wiedergabe bei langsamer Leitung
 
 - Playlist der laufenden Stufe unter dem Player abrufbar.

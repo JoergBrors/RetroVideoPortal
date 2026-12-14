@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using RetroVideoPortal.Core;
+using RetroVideoPortal.Infrastructure.Storage;
 
 namespace RetroVideoPortal.Infrastructure.Workers;
 
@@ -31,6 +32,27 @@ public sealed class WorkerRegistry(IDocumentStore<WorkerRecord> store, TimeProvi
         var now = time.GetUtcNow();
         await store.AddAsync(id, new WorkerRecord(id, name, now, Hash(code), now + validFor, IsLocal: isLocal), ct);
         return new(id, code, now + validFor);
+    }
+
+    public static readonly string LocalWorkerId = Hash("local-default")[..32].ToLowerInvariant();
+
+    /// <summary>
+    /// Einmalcode für den mitgelieferten Docker-Worker, wenn er keinen braucht: null. Ein bestehender Schlüssel
+    /// bleibt gültig, bis der neue Code eingelöst wird. Gesperrte oder widerrufene Worker bleiben gesperrt.
+    /// </summary>
+    public async Task<RegistrationTicket?> EnsureLocalAsync(string name, bool codeStillAvailable, TimeSpan validFor, CancellationToken ct = default)
+    {
+        var now = time.GetUtcNow();
+        var found = await store.GetAsync(LocalWorkerId, ct);
+        if (found?.Value is { } worker && (worker.Revoked || !worker.Enabled ||
+            (worker.SecretHash.Length > 0 && worker.LastHeartbeatUtc > now.AddMinutes(-2)) ||
+            (codeStillAvailable && worker.RegistrationExpiresUtc > now.AddMinutes(1)))) return null;
+        var code = NewSecret();
+        var next = (found?.Value ?? new WorkerRecord(LocalWorkerId, name, now, IsLocal: true))
+            with { RegistrationCodeHash = Hash(code), RegistrationExpiresUtc = now + validFor };
+        if (found is null) await store.AddAsync(LocalWorkerId, next, ct);
+        else if (!await store.TryUpdateAsync(LocalWorkerId, next, found.ETag, ct)) return null;
+        return new(LocalWorkerId, code, now + validFor);
     }
 
     /// <summary>Verbraucht den Code atomar; ein zweiter Versuch schlägt fehl.</summary>
@@ -80,23 +102,26 @@ public sealed class TranscodeJobQueue(IDocumentStore<TranscodeJob> store, TimePr
     public static readonly TimeSpan Lease = TimeSpan.FromSeconds(90);
     public const int MaxAttempts = 5;
 
-    /// <summary>Je Quellversion (Blob und ETag) entsteht höchstens ein Job.</summary>
+    /// <summary>Je Quellversion (Blob und ETag) und Jobart entsteht höchstens ein Job.</summary>
     public async Task<TranscodeJob> EnqueueAsync(string videoVersionId, string ownerId, string sourceBlob, string sourceETag,
-        string storageIdentity, CancellationToken ct = default, string configurationSnapshot = "")
+        string storageIdentity, CancellationToken ct = default, string configurationSnapshot = "", string? jobType = null)
     {
-        var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{storageIdentity}\n{sourceBlob}\n{sourceETag}")))[..32].ToLowerInvariant();
+        jobType ??= MediaFormats.IsWmv(sourceBlob) ? "mp4" : "hls";
+        sourceETag = sourceETag.Trim('"');
+        var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{storageIdentity}\n{sourceBlob}\n{sourceETag}\n{jobType}")))[..32].ToLowerInvariant();
         if (await store.GetAsync(id, ct) is { } existing) return existing.Value;
+        // Die schnelle MP4 geht vor: sie macht den Film erst abspielbar.
         var job = new TranscodeJob(id, videoVersionId, ownerId, sourceBlob, sourceETag, storageIdentity, time.GetUtcNow(),
-            ConfigurationSnapshot: configurationSnapshot);
+            Priority: jobType == "mp4" ? 1 : 0, ConfigurationSnapshot: configurationSnapshot, JobType: jobType);
         await store.AddAsync(id, job, ct);
         return job;
     }
 
-    public async Task<TranscodeJob?> ClaimAsync(string workerId, string storageIdentity, CancellationToken ct = default)
+    public async Task<TranscodeJob?> ClaimAsync(string workerId, string storageIdentity, CancellationToken ct = default, IReadOnlyCollection<string>? jobTypes = null)
     {
         var now = time.GetUtcNow();
         var candidates = (await store.ListAsync(ct))
-            .Where(x => x.Value.StorageIdentity == storageIdentity && x.Value.IsClaimable(now))
+            .Where(x => x.Value.StorageIdentity == storageIdentity && x.Value.IsClaimable(now) && (jobTypes is not { Count: > 0 } || jobTypes.Contains(x.Value.JobType)))
             .OrderByDescending(x => x.Value.Priority).ThenBy(x => x.Value.CreatedUtc);
         foreach (var candidate in candidates)
         {
