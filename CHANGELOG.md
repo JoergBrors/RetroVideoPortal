@@ -11,6 +11,8 @@
 - Download-SAS signiert `Content-Disposition` mit dem ursprünglichen Dateinamen (RFC 5987) statt des internen Blobnamens.
 - Streaming-Link wird nach Wiedergabeende weiter erneuert; vorher beendete die SAS-Erneuerung den Player nach ENDED.
 - `pagehide` sendet keinen serverseitig unzulässigen Status `Interrupted` mehr.
+- Entra-Modus: Beim Start wird die Blob-CORS-Konfiguration nur gelesen und geprüft (Origin, Methoden, Header). Fehlende Regel oder fehlende Leserechte erscheinen als Warnung `Storage.CorsMisconfigured`/`Storage.CorsUnverifiable`; der Start wird nie blockiert, es wird nichts geschrieben.
+- CORS-Origin auf `scheme://host:port` normalisiert; fremde CORS-Regeln bleiben erhalten; Basis-Security-Header ergänzt.
 - Mindestlebensdauer für Playback-/Download-SAS auf 2 Minuten angehoben; mit 1 Minute wurde jede SAS als abgelaufen abgelehnt.
 
 ## Unveröffentlicht — sichere SAS-Uploads und unveränderliche Videoversionen

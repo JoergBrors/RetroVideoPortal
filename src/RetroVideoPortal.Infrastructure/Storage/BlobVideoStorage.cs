@@ -33,47 +33,93 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
         await service.GetBlobContainerClient(_temporaryContainer).CreateIfNotExistsAsync(PublicAccessType.None, cancellationToken: ct);
         await service.GetBlobContainerClient(_videoContainer).CreateIfNotExistsAsync(PublicAccessType.None, cancellationToken: ct);
         // Entra data-plane identities should not need storage-account management
-        // permissions merely to start the portal. Configure CORS once in the Azure portal.
-        if (_useEntra) return;
+        // permissions merely to start the portal, so CORS is only verified (read-only),
+        // never written. Configure it once in the Azure portal.
+        if (_useEntra) { await VerifyCorsAsync(ct); return; }
         var properties = (await service.GetPropertiesAsync(cancellationToken: ct)).Value;
+        var (allowedOrigins, rule) = BuildCorsRule();
+        // Keep unrelated CORS rules of a shared account; replace only a rule for the same origins.
+        var kept = properties.Cors.Where(existing => !ParseOrigins(existing.AllowedOrigins).SetEquals(allowedOrigins)).ToList();
+        kept.Add(rule);
+        properties.Cors = kept;
+        await service.SetPropertiesAsync(properties, cancellationToken: ct);
+    }
+
+    /// <summary>
+    /// Read-only CORS check for Entra mode. Never throws and never blocks startup: a missing
+    /// permission or rule is reported in the log so the operator can fix it in Azure.
+    /// </summary>
+    private async Task VerifyCorsAsync(CancellationToken ct)
+    {
+        try
+        {
+            var (origins, required) = BuildCorsRule();
+            var rules = (await service.GetPropertiesAsync(cancellationToken: ct)).Value.Cors;
+            var requiredMethods = Split(required.AllowedMethods);
+            var requiredHeaders = Split(required.AllowedHeaders);
+            var missing = new List<string>();
+            foreach (var origin in origins)
+            {
+                var covering = rules.Where(r => ParseOrigins(r.AllowedOrigins).Contains(origin) || r.AllowedOrigins.Trim() == "*").ToArray();
+                var methods = covering.SelectMany(r => Split(r.AllowedMethods)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var headers = covering.SelectMany(r => Split(r.AllowedHeaders)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var wildcardHeaders = covering.Any(r => r.AllowedHeaders.Trim() == "*");
+                if (covering.Length == 0) missing.Add($"{origin}: keine CORS-Regel");
+                else
+                {
+                    var m = requiredMethods.Where(x => !methods.Contains(x)).ToArray();
+                    var h = wildcardHeaders ? Array.Empty<string>() : requiredHeaders.Where(x => !headers.Contains(x)).ToArray();
+                    if (m.Length > 0) missing.Add($"{origin}: Methoden fehlen ({string.Join(',', m)})");
+                    if (h.Length > 0) missing.Add($"{origin}: Header fehlen ({string.Join(',', h)})");
+                }
+            }
+            if (missing.Count == 0)
+                logger.LogInformation("Storage.CorsVerified Entra Origins {Origins}", string.Join(',', origins));
+            else
+                logger.LogWarning("Storage.CorsMisconfigured Entra {Problems}. Browser-Uploads und -Streaming schlagen fehl, bis Blob-CORS im Azure-Portal ergänzt ist: Origins {Origins}, Methoden {Methods}, Header {Headers}.",
+                    string.Join("; ", missing), string.Join(',', origins), required.AllowedMethods, required.AllowedHeaders);
+        }
+        catch (RequestFailedException e) when (e.Status is 401 or 403)
+        {
+            logger.LogWarning("Storage.CorsUnverifiable Entra: Die Identität darf die Blob-Diensteigenschaften nicht lesen (HTTP {Status}). CORS manuell im Azure-Portal prüfen: Origin {Origin}.",
+                e.Status, configuration["Portal:PublicOrigin"] ?? "http://localhost:8080");
+        }
+        catch (Exception e) when (e is RequestFailedException or InvalidOperationException or HttpRequestException)
+        {
+            logger.LogWarning("Storage.CorsUnverifiable Entra ({ErrorType}); Start wird nicht blockiert.", e.GetType().Name);
+        }
+    }
+
+    private (HashSet<string> Origins, BlobCorsRule Rule) BuildCorsRule()
+    {
         var configuredOrigin = configuration["Portal:PublicOrigin"];
         var origin = configuredOrigin ?? "http://localhost:8080";
-        // A CORS origin is scheme://host[:port] only. A trailing path (the admin field
-        // accepts any URL) would never match the browser's Origin header.
-        var allowedOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (Uri.TryCreate(origin, UriKind.Absolute, out var portalOrigin))
-        {
-            allowedOrigins.Add(portalOrigin.GetLeftPart(UriPartial.Authority));
-            // The portal is commonly opened as either localhost or 127.0.0.1 on a
-            // developer workstation. Browsers treat these as different origins.
-            var loopbackAlias = portalOrigin.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
-                ? "127.0.0.1"
-                : portalOrigin.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) ? "localhost" : null;
-            if (loopbackAlias is not null)
-                allowedOrigins.Add(new UriBuilder(portalOrigin) { Host = loopbackAlias }.Uri.GetLeftPart(UriPartial.Authority));
-            if (portalOrigin.Scheme == Uri.UriSchemeHttp && !portalOrigin.IsLoopback)
-                logger.LogWarning("Storage.CorsOriginInsecure Origin {Origin}: Produktivbetrieb sollte eine HTTPS-Origin verwenden.", portalOrigin.GetLeftPart(UriPartial.Authority));
-        }
-        else throw new InvalidOperationException("Portal:PublicOrigin ist keine gültige absolute URL.");
+        // A CORS origin is scheme://host[:port] only; a path would never match the Origin header.
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var portalOrigin))
+            throw new InvalidOperationException("Portal:PublicOrigin ist keine gültige absolute URL.");
+        var allowedOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { portalOrigin.GetLeftPart(UriPartial.Authority) };
+        // The portal is commonly opened as either localhost or 127.0.0.1 on a developer workstation.
+        var loopbackAlias = portalOrigin.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            ? "127.0.0.1"
+            : portalOrigin.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) ? "localhost" : null;
+        if (loopbackAlias is not null)
+            allowedOrigins.Add(new UriBuilder(portalOrigin) { Host = loopbackAlias }.Uri.GetLeftPart(UriPartial.Authority));
+        if (portalOrigin.Scheme == Uri.UriSchemeHttp && !portalOrigin.IsLoopback)
+            logger.LogWarning("Storage.CorsOriginInsecure Origin {Origin}: Produktivbetrieb sollte eine HTTPS-Origin verwenden.", portalOrigin.GetLeftPart(UriPartial.Authority));
         if (configuredOrigin is null)
             logger.LogWarning("Storage.CorsOriginDefaulted Portal:PublicOrigin ist nicht gesetzt; Standard http://localhost:8080 wird für CORS verwendet.");
-        var rule = new BlobCorsRule
+        return (allowedOrigins, new BlobCorsRule
         {
             AllowedOrigins = string.Join(',', allowedOrigins),
             AllowedMethods = "GET,HEAD,PUT,OPTIONS",
             AllowedHeaders = "content-type,range,x-ms-version,x-ms-blob-content-type,x-ms-blob-type,x-ms-date,x-ms-client-request-id",
             ExposedHeaders = "etag,content-range,content-length,accept-ranges,x-ms-request-id,x-ms-blob-type",
             MaxAgeInSeconds = 1800
-        };
-        // Keep unrelated CORS rules of a shared account; replace only a rule for the same origins.
-        var ownSet = allowedOrigins.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var kept = properties.Cors.Where(existing => !existing.AllowedOrigins
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(ownSet)).ToList();
-        kept.Add(rule);
-        properties.Cors = kept;
-        await service.SetPropertiesAsync(properties, cancellationToken: ct);
+        });
     }
+
+    private static string[] Split(string? value) => (value ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    private static HashSet<string> ParseOrigins(string? value) => Split(value).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     public async Task<Uri> CreateWriteSasAsync(string tempBlobName, DateTimeOffset now, DateTimeOffset sessionCreatedUtc, Action<DateTimeOffset> setExpiry, CancellationToken ct = default)
     {
