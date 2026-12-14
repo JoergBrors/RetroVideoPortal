@@ -1,5 +1,9 @@
 # Changelog
 
+## Unveröffentlicht — Wiedergabe bei langsamer Leitung
+
+- Zusätzliche 240p-Stufe, größerer Vorlaufpuffer und vorsichtiger Start des Players. Noch nicht mit neuem Capture gemessen.
+
 ## Unveröffentlicht — Verteilter Transcoder, Paket P1 (Grundlage, noch nicht aktiv)
 
 - Jobmodell mit Leases, Fencing Token und begrenzten Wiederholungen; Worker-Registrierung mit Einmalcode; Worker-API v1 (nur mit `Workers:ApiEnabled=true`). Der bisherige Konverter arbeitet unverändert weiter.

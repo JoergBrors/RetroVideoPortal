@@ -162,11 +162,11 @@ async Task ConvertAsync(BlobClient input, BlobContainerClient source, BlobContai
             await RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-i", file, "-map", "0:V:0", "-map", "0:a:0?",
                 "-vf", scale, "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-pix_fmt", "yuv420p",
                 "-b:v", $"{kbit}k", "-maxrate", $"{kbit * 11 / 10}k", "-bufsize", $"{kbit * 2}k",
-                "-force_key_frames", "expr:gte(t,n_forced*4)", "-sc_threshold", "0", "-c:a", "aac", "-b:a", "128k", "-ac", "2",
+                "-force_key_frames", "expr:gte(t,n_forced*4)", "-sc_threshold", "0", "-c:a", "aac", "-b:a", size <= 240 ? "64k" : "128k", "-ac", "2",
                 "-f", "hls", "-hls_time", "4", "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4",
                 "-hls_fmp4_init_filename", "init.mp4", "-hls_segment_filename", Path.Combine(folder, "seg%05d.m4s"), Path.Combine(folder, "index.m3u8")], limit.Token, Report(target, "hls", duration, rungs.IndexOf((size, kbit)), rungs.Count));
             var factor = (double)scaled / shortSide;
-            master.Append($"#EXT-X-STREAM-INF:BANDWIDTH={(kbit * 11 / 10 + 128) * 1000},RESOLUTION={(int)Math.Round(width * factor / 2) * 2}x{(int)Math.Round(height * factor / 2) * 2}\nr{size}/index.m3u8\n");
+            master.Append($"#EXT-X-STREAM-INF:BANDWIDTH={(kbit * 11 / 10 + (size <= 240 ? 64 : 128)) * 1000},RESOLUTION={(int)Math.Round(width * factor / 2) * 2}x{(int)Math.Round(height * factor / 2) * 2}\nr{size}/index.m3u8\n");
         }
         foreach (var path in Directory.EnumerateFiles(work.FullName, "*", SearchOption.AllDirectories).Where(path => path != file))
                 await UploadAsync(target, Path.GetRelativePath(work.FullName, path).Replace('\\', '/'), await File.ReadAllBytesAsync(path, limit.Token), limit.Token);
