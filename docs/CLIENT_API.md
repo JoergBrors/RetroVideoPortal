@@ -31,3 +31,7 @@ Alle Upload-Endpunkte hängen an `app.MapGroup("/api/uploads")` in `Program.cs`.
 - Die Upload-Seite zeigt die Standbilder in einem Panel. `upload.js` sendet nach erfolgreichem Abschluss das gewählte Bild best effort an `POST /api/videos/{id}/thumbnail` (`image/jpeg`, höchstens 256 KiB, JPEG-Signatur wird geprüft, kein serverseitiges Dekodieren). Es ist ein Bild, keine Videodaten.
 - `GET /api/videos/{id}/thumbnail` liefert es nur dem Besitzer (`private, max-age=3600`). Gespeichert wird neben der Videoversion im finalen Container (`<videoblob>.thumb.jpg`); beim Löschen des Videos wird es mit gelöscht. Es zählt nicht zum Benutzerkontingent.
 - Die Standbilder sind auch die Grundlage einer späteren, optionalen KI-Beschreibung (noch nicht entschieden: lokal oder extern).
+
+## Browser: KI-Beschreibung (`wwwroot/js/rvp-describe.js`)
+
+`RVP.ai.status()`, `RVP.ai.describe(blobs)`, `RVP.ai.pick(frames, max)`. Nur auf ausdrücklichen Klick, nur lokale API (`/api/describe`), Ergebnis ist ein unverifizierter Vorschlag. Details: `docs/AI_DESCRIPTION.md`.

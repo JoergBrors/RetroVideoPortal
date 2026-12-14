@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using RetroVideoPortal.Core;
+using RetroVideoPortal.Infrastructure.Ai;
 using RetroVideoPortal.Infrastructure.Email;
 using RetroVideoPortal.Infrastructure.Persistence;
 using RetroVideoPortal.Infrastructure.Security;
@@ -108,6 +109,20 @@ builder.Services.AddOptions<UploadRuntimeSettings>()
     .Validate(settings => settings.MaxPollIntervalMs >= settings.VerificationPollIntervalMs,
         "Upload:MaxPollIntervalMs must be at least Upload:VerificationPollIntervalMs.")
     .ValidateOnStart();
+builder.Services.AddOptions<AiDescriptionSettings>()
+    .Bind(builder.Configuration.GetSection("AiDescription"))
+    .ValidateDataAnnotations()
+    .Validate(settings => !settings.Enabled || settings.IsEndpointAllowed(),
+        "AiDescription:Endpoint muss auf einen lokalen, in AllowedHosts erlaubten Host zeigen (keine externen KI-Dienste).")
+    .ValidateOnStart();
+builder.Services.AddHttpClient<IImageDescriptionProvider, OllamaImageDescriptionProvider>((sp, client) =>
+    {
+        var settings = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AiDescriptionSettings>>().Value;
+        if (settings.IsEndpointAllowed()) client.BaseAddress = new Uri(settings.Endpoint.TrimEnd('/') + "/");
+        client.Timeout = TimeSpan.FromSeconds(settings.TimeoutSeconds);
+    })
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false });
+builder.Services.AddScoped<ImageDescriptionService>();
 builder.Services.AddRazorPages(options =>
 {
     options.Conventions.AuthorizeFolder("/Admin", "Administrator");
@@ -175,6 +190,7 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("upload-finalize", context => ByUser(context, rateLimits.UploadFinalize));
     options.AddPolicy("playback-telemetry", context => ByIp(context, rateLimits.PlaybackTelemetry));
     options.AddPolicy("general-api", context => ByUser(context, rateLimits.GeneralApi));
+    options.AddPolicy("ai-describe", context => ByUser(context, rateLimits.AiDescription));
 });
 builder.Services.AddHealthChecks().AddCheck<PortalDatabaseHealthCheck>("portal-dependencies");
 
@@ -273,6 +289,30 @@ var uploadApi = UploaderGroup("/api/uploads");
 var videosApi = UploaderGroup("/api/videos");
 
 // Vorschaubilder: kleine, vom Browser erzeugte JPEGs (keine Videodaten), nur für den Besitzer.
+// KI-Beschreibung einzelner Standbilder: nur lokal (Endpoint-Allowlist), standardmäßig aus, Ergebnis ist ein unverifizierter Vorschlag.
+var describeApi = UploaderGroup("/api/describe");
+describeApi.MapGet("/status", (ImageDescriptionService ai) => Results.Ok(ai.Status)).RequireRateLimiting("general-api");
+describeApi.MapPost("", async (DescribeImagesRequest request, HttpContext http, ImageDescriptionService ai, CancellationToken ct) =>
+{
+    var images = new List<byte[]>();
+    foreach (var encoded in request.Images ?? [])
+    {
+        if (encoded is null || encoded.Length > 360_000) return Results.BadRequest(new { error = "Ein Bild ist zu groß.", code = "INVALID_IMAGE" });
+        try { images.Add(Convert.FromBase64String(encoded)); }
+        catch (FormatException) { return Results.BadRequest(new { error = "Ungültige Bilddaten.", code = "INVALID_IMAGE" }); }
+    }
+    try { return Results.Ok(await ai.DescribeAsync(images, ct)); }
+    catch (AiDescriptionDisabledException) { return Results.Json(new { error = "Die KI-Beschreibung ist nicht aktiviert.", code = "AI_DISABLED" }, statusCode: StatusCodes.Status503ServiceUnavailable); }
+    catch (AiDescriptionBusyException)
+    {
+        http.Response.Headers.RetryAfter = "5";
+        return Results.Json(new { error = "Es läuft bereits eine Beschreibung. Bitte gleich erneut versuchen.", code = "AI_BUSY" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+    catch (InvalidDataException e) { return Results.BadRequest(new { error = e.Message, code = "INVALID_IMAGE" }); }
+    catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+    { return Results.Json(new { error = "Das lokale Bildmodell ist nicht erreichbar oder zu langsam.", code = "AI_UNAVAILABLE" }, statusCode: StatusCodes.Status502BadGateway); }
+}).RequireRateLimiting("ai-describe");
+
 videosApi.MapPost("/{id}/thumbnail", async (string id, HttpContext http, IPortalStore store, BlobVideoStorage blobs, CancellationToken ct) =>
 {
     if (!string.Equals(http.Request.ContentType?.Split(';')[0].Trim(), "image/jpeg", StringComparison.OrdinalIgnoreCase))

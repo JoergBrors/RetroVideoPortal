@@ -92,6 +92,7 @@
     document.addEventListener('rvp:file-selected', async event => {
         const file = event.detail.file;
         controller?.abort(); controller = new AbortController(); clear();
+        document.dispatchEvent(new CustomEvent('rvp:frames-cleared'));
         panel.hidden = false; text.textContent = 'Vorschau wird erzeugt …';
         try {
             const result = await extract(file, { signal: controller.signal });
@@ -102,6 +103,7 @@
                 img.title = RVP.formatDuration(frame.timeSeconds); if (index === result.thumbnailIndex) img.className = 'chosen';
                 strip.appendChild(img);
             });
+            document.dispatchEvent(new CustomEvent('rvp:frames-ready', { detail: { result } }));
             text.textContent = 'Dauer ' + RVP.formatDuration(result.durationSeconds) + ' · ' + result.width + '×' + result.height
                 + ' · Vorschaubild markiert. Bilder entstehen lokal; es wird nichts übertragen.';
         } catch (error) {

@@ -51,6 +51,11 @@ services:
       RateLimiting__PlaybackTelemetry__WindowSeconds: ${RATE_LIMIT_PLAYBACK_WINDOW_SECONDS:-60}
       RateLimiting__GeneralApi__PermitLimit: ${RATE_LIMIT_GENERAL_API_PERMIT_LIMIT:-120}
       RateLimiting__GeneralApi__WindowSeconds: ${RATE_LIMIT_GENERAL_API_WINDOW_SECONDS:-60}
+      RateLimiting__AiDescription__PermitLimit: ${RATE_LIMIT_AI_DESCRIPTION_PERMIT_LIMIT:-6}
+      RateLimiting__AiDescription__WindowSeconds: ${RATE_LIMIT_AI_DESCRIPTION_WINDOW_SECONDS:-60}
+      AiDescription__Enabled: ${AI_DESCRIPTION_ENABLED:-false}
+      AiDescription__Endpoint: ${AI_DESCRIPTION_ENDPOINT:-http://host.docker.internal:11434}
+      AiDescription__Model: ${AI_DESCRIPTION_MODEL:-moondream}
       Upload__ProgressReportIntervalMs: ${UPLOAD_PROGRESS_REPORT_INTERVAL_MS:-3000}
       Upload__StatusPollIntervalMs: ${UPLOAD_STATUS_POLL_INTERVAL_MS:-5000}
       Upload__VerificationPollIntervalMs: ${UPLOAD_VERIFICATION_POLL_INTERVAL_MS:-2000}

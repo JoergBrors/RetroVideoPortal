@@ -1,5 +1,10 @@
 # Changelog
 
+## Unveröffentlicht — KI-Beschreibung von Standbildern (lokal, standardmäßig aus)
+
+- Neue API `POST /api/describe` und `GET /api/describe/status`: beschreibt wenige Standbilder über einen lokalen Ollama-kompatiblen Bildmodell-Server und liefert einen unverifizierten Titel-/Beschreibungsvorschlag. Zielhosts sind per Allowlist auf lokale Hosts beschränkt (keine externen KI-Dienste); eigene Rate-Limit-Policy `ai-describe`; höchstens eine Beschreibung gleichzeitig.
+- Upload-Seite: Button „Beschreibung vorschlagen“ (nur wenn aktiviert); Vorschlag wird erst nach Klick übernommen. Details: `docs/AI_DESCRIPTION.md`.
+
 ## Unveröffentlicht — Vorschaubild und Bildentnahme
 
 - Browser entnimmt beim Auswählen bzw. Aufnehmen bis zu 6 verkleinerte Standbilder und zeigt Dauer/Auflösung; ein kontrastreicher Frame wird als Vorschaubild markiert. Lokal, ohne Übertragung; nicht dekodierbare Dateien erhalten eine Meldung, der Upload bleibt möglich.
