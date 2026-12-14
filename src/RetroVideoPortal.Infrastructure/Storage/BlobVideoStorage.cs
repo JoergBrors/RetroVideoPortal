@@ -36,13 +36,28 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
         // permissions merely to start the portal, so CORS is only verified (read-only),
         // never written. Configure it once in the Azure portal.
         if (_useEntra) { await VerifyCorsAsync(ct); return; }
-        var properties = (await service.GetPropertiesAsync(cancellationToken: ct)).Value;
-        var (allowedOrigins, rule) = BuildCorsRule();
-        // Keep unrelated CORS rules of a shared account; replace only a rule for the same origins.
-        var kept = properties.Cors.Where(existing => !ParseOrigins(existing.AllowedOrigins).SetEquals(allowedOrigins)).ToList();
-        kept.Add(rule);
-        properties.Cors = kept;
-        await service.SetPropertiesAsync(properties, cancellationToken: ct);
+        await ApplyCorsAsync(service, ct);
+    }
+
+    /// <summary>
+    /// Setzt die Browser-CORS-Regel des Portals. Beim lokalen Storage beim Start, in Azure nur auf
+    /// ausdrückliche Admin-Aktion (benötigt Schreibrecht auf die Blob-Diensteigenschaften).
+    /// </summary>
+    public async Task ApplyCorsAsync(BlobServiceClient target, CancellationToken ct = default)
+    {
+        var properties = (await target.GetPropertiesAsync(cancellationToken: ct)).Value;
+        var (_, rule) = BuildCorsRule();
+        properties.Cors = MergeCorsRules(properties.Cors, rule);
+        await target.SetPropertiesAsync(properties, cancellationToken: ct);
+    }
+
+    /// <summary>Fremde Regeln bleiben; Regeln, die nur Portal-Ursprünge betreffen, werden ersetzt.</summary>
+    public static List<BlobCorsRule> MergeCorsRules(IEnumerable<BlobCorsRule> existing, BlobCorsRule rule)
+    {
+        var origins = ParseOrigins(rule.AllowedOrigins);
+        var merged = existing.Where(other => !ParseOrigins(other.AllowedOrigins).IsSubsetOf(origins)).ToList();
+        merged.Insert(0, rule);
+        return merged;
     }
 
     /// <summary>

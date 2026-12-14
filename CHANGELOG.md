@@ -6,6 +6,7 @@
 - Beim Wechsel zwischen Azure und lokalem Storage wechselt der öffentliche Blob-Endpunkt mit; die Videobibliothek zeigt den Speicherort.
 - Der gewählte Speichermodus gilt beim Start für Endpunkt und HTTPS-Pflicht, auch wenn die Admin-Datei noch Werte des anderen Modus enthält.
 - Suche nach hängenden Upload-Prüfungen läuft auch auf Azure Table Storage (kein Filter auf null).
+- Beim Auswählen des Azure-Storage im Adminbereich setzt das Portal die Blob-CORS-Regel selbst; fremde Regeln bleiben erhalten.
 - Nach dem ersten endgültigen Blockfehler stoppt der Browser alle Uploads; vorher wurden alle restlichen Blöcke weiter gesendet.
 
 ## Unveröffentlicht — Bildbeschreibung per OpenAI Batch API

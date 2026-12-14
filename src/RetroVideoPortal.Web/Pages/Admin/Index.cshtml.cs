@@ -10,11 +10,13 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 using RetroVideoPortal.Infrastructure.Persistence;
 using RetroVideoPortal.Infrastructure.Security;
 
+using RetroVideoPortal.Infrastructure.Storage;
+
 namespace RetroVideoPortal.Web.Pages.Admin;
 
 public sealed class IndexModel(UserManager<PortalUser> users, RoleManager<IdentityRole> roles,
     HealthCheckService health, IConfiguration configuration, IWebHostEnvironment environment,
-    IHostApplicationLifetime lifetime, AzureStorageIdentityService azureIdentity) : PageModel
+    IHostApplicationLifetime lifetime, AzureStorageIdentityService azureIdentity, BlobVideoStorage videoStorage) : PageModel
 {
     [BindProperty, ValidateNever] public CreateInput Input { get; set; } = new();
     public List<UserRow> Users { get; private set; } = [];
@@ -149,7 +151,8 @@ public sealed class IndexModel(UserManager<PortalUser> users, RoleManager<Identi
             var account = discovery.Accounts.FirstOrDefault(x => x.Name == accountName && x.ResourceGroup == resourceGroup)
                 ?? throw new InvalidOperationException("Storage-Konto nicht in der Subscription gefunden.");
             await azureIdentity.SelectStorageAsync(Azure.SubscriptionId, account, ct);
-            Notice = $"Storage-Konto {account.Name} gespeichert. Der Dienst startet nach dem Speichern neu, damit Blob- und Table-Verbindungen auf Entra-Token wechseln.";
+            Notice = $"Storage-Konto {account.Name} gespeichert. Der Dienst startet nach dem Speichern neu, damit Blob- und Table-Verbindungen auf Entra-Token wechseln."
+                + await SetAzureCorsAsync(account.BlobEndpoint, ct);
             Response.OnCompleted(() => { lifetime.StopApplication(); return Task.CompletedTask; });
         }
         catch (Exception e) when (e is InvalidOperationException or global::Azure.RequestFailedException or global::Azure.Identity.AuthenticationFailedException or HttpRequestException)
@@ -168,7 +171,8 @@ public sealed class IndexModel(UserManager<PortalUser> users, RoleManager<Identi
             var table = string.IsNullOrWhiteSpace(Azure.TableEndpoint) ? $"https://{name}.table.core.windows.net/" : Azure.TableEndpoint.Trim();
             var account = new AzureStorageAccountOption(name, Azure.ResourceGroup.Trim(), blob, table);
             await azureIdentity.SelectStorageAsync(Azure.SubscriptionId, account, ct, allowUnlisted: !discovery.CanList);
-            Notice = $"Storage-Konto {account.Name} verbunden und Datenzugriff geprüft. Der Dienst startet neu, um die Entra-Verbindung zu übernehmen.";
+            Notice = $"Storage-Konto {account.Name} verbunden und Datenzugriff geprüft. Der Dienst startet neu, um die Entra-Verbindung zu übernehmen."
+                + await SetAzureCorsAsync(account.BlobEndpoint, ct);
             Response.OnCompleted(() => { lifetime.StopApplication(); return Task.CompletedTask; });
         }
         catch (Exception e) when (e is InvalidOperationException or global::Azure.RequestFailedException or global::Azure.Identity.AuthenticationFailedException or HttpRequestException)
@@ -221,11 +225,29 @@ public sealed class IndexModel(UserManager<PortalUser> users, RoleManager<Identi
         try
         {
             await azureIdentity.SetStorageModeAsync("Entra", ct);
-            Notice = "Azure Entra-Storage ausgewählt. Die Änderung wird nach dem Neustart des Portal-Containers wirksam.";
+            Notice = "Azure Entra-Storage ausgewählt. Die Änderung wird nach dem Neustart des Portal-Containers wirksam."
+                + await SetAzureCorsAsync(configuration["Storage:BlobEndpoint"], ct);
             Response.OnCompleted(() => { lifetime.StopApplication(); return Task.CompletedTask; });
         }
         catch (InvalidOperationException e) { ModelState.AddModelError(string.Empty, e.Message); }
         return await PageAfterLoadAsync();
+    }
+
+    // Ein CORS-Fehler verhindert das Umschalten nicht; der Admin erfährt, was manuell zu tun ist.
+    private async Task<string> SetAzureCorsAsync(string? blobEndpoint, CancellationToken ct)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(blobEndpoint)) return " CORS nicht gesetzt: Blob-Endpunkt fehlt.";
+            var client = new global::Azure.Storage.Blobs.BlobServiceClient(new Uri(blobEndpoint), azureIdentity.CreateCredential());
+            await videoStorage.ApplyCorsAsync(client, ct);
+            return " Die Blob-CORS-Regel für das Portal wurde gesetzt.";
+        }
+        catch (Exception e) when (e is InvalidOperationException or global::Azure.RequestFailedException or global::Azure.Identity.AuthenticationFailedException or HttpRequestException)
+        {
+            var reason = e is global::Azure.RequestFailedException failed ? $"HTTP {failed.Status}" : e.GetType().Name;
+            return $" CORS konnte nicht gesetzt werden ({reason}). Bitte die Regel im Azure-Portal eintragen.";
+        }
     }
 
     private async Task<IActionResult> PageAfterLoadAsync()
