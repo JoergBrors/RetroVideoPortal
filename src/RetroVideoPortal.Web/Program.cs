@@ -29,7 +29,9 @@ Directory.CreateDirectory(dataDirectory);
 // Admin-managed, non-secret runtime parameters live on the persistent data volume.
 // The provider is added after environment variables so the admin screen is the source
 // of truth for editable runtime settings while secrets remain in environment/secret stores.
+var environmentPublicEndpoint = builder.Configuration["Storage:PublicBlobEndpoint"];
 builder.Configuration.AddJsonFile(Path.Combine(dataDirectory, "admin-settings.json"), optional: true, reloadOnChange: false);
+builder.Configuration.AddInMemoryCollection(StorageModeConfiguration.Overrides(builder.Configuration, environmentPublicEndpoint));
 var sqlitePath = builder.Configuration["Database:Path"] ?? Path.Combine(dataDirectory, "portal.db");
 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(sqlitePath))!);
 
