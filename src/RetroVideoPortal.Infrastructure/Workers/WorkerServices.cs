@@ -7,6 +7,12 @@ namespace RetroVideoPortal.Infrastructure.Workers;
 public sealed record RegistrationTicket(string WorkerId, string Code, DateTimeOffset ExpiresUtc);
 public sealed record WorkerCredential(string WorkerId, string Secret);
 
+public static class WorkerStorage
+{
+    public static string Identity(Microsoft.Extensions.Configuration.IConfiguration config) =>
+        string.Equals(config["Storage:AuthMode"], "Entra", StringComparison.OrdinalIgnoreCase) ? "azure:" + config["Storage:AccountName"] : "local";
+}
+
 /// <summary>Registrierung mit Einmalcode und individuellen Schlüsseln. Klartextwerte werden nie gespeichert.</summary>
 public sealed class WorkerRegistry(IDocumentStore<WorkerRecord> store, TimeProvider time)
 {
@@ -16,14 +22,14 @@ public sealed class WorkerRegistry(IDocumentStore<WorkerRecord> store, TimeProvi
     private static bool Matches(string hash, string value) =>
         hash.Length > 0 && CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(hash), Encoding.ASCII.GetBytes(Hash(value)));
 
-    public async Task<RegistrationTicket> CreateAsync(string name, TimeSpan validFor, CancellationToken ct = default)
+    public async Task<RegistrationTicket> CreateAsync(string name, TimeSpan validFor, CancellationToken ct = default, bool isLocal = false)
     {
         name = (name ?? "").Trim();
         if (name.Length is < 1 or > 60) throw new InvalidDataException("Der Workername muss 1 bis 60 Zeichen lang sein.");
         var id = Guid.NewGuid().ToString("N");
         var code = NewSecret();
         var now = time.GetUtcNow();
-        await store.AddAsync(id, new WorkerRecord(id, name, now, Hash(code), now + validFor), ct);
+        await store.AddAsync(id, new WorkerRecord(id, name, now, Hash(code), now + validFor, IsLocal: isLocal), ct);
         return new(id, code, now + validFor);
     }
 
@@ -76,11 +82,12 @@ public sealed class TranscodeJobQueue(IDocumentStore<TranscodeJob> store, TimePr
 
     /// <summary>Je Quellversion (Blob und ETag) entsteht höchstens ein Job.</summary>
     public async Task<TranscodeJob> EnqueueAsync(string videoVersionId, string ownerId, string sourceBlob, string sourceETag,
-        string storageIdentity, CancellationToken ct = default)
+        string storageIdentity, CancellationToken ct = default, string configurationSnapshot = "")
     {
         var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{storageIdentity}\n{sourceBlob}\n{sourceETag}")))[..32].ToLowerInvariant();
         if (await store.GetAsync(id, ct) is { } existing) return existing.Value;
-        var job = new TranscodeJob(id, videoVersionId, ownerId, sourceBlob, sourceETag, storageIdentity, time.GetUtcNow());
+        var job = new TranscodeJob(id, videoVersionId, ownerId, sourceBlob, sourceETag, storageIdentity, time.GetUtcNow(),
+            ConfigurationSnapshot: configurationSnapshot);
         await store.AddAsync(id, job, ct);
         return job;
     }
@@ -100,6 +107,14 @@ public sealed class TranscodeJobQueue(IDocumentStore<TranscodeJob> store, TimePr
         return null;
     }
 
+    /// <summary>Liefert den Job nur dem Worker, der ihn mit gültiger Lease hält.</summary>
+    public async Task<TranscodeJob?> GetHeldAsync(string jobId, string workerId, long token, CancellationToken ct = default) =>
+        IsJobId(jobId) && (await store.GetAsync(jobId, ct))?.Value is { } job && TranscodeJobTransitions.Holds(job, workerId, token, time.GetUtcNow()) ? job : null;
+
+    public Task<TranscodeJob?> StartAsync(string jobId, string workerId, long token, CancellationToken ct = default) =>
+        ApplyAsync(jobId, job => TranscodeJobTransitions.Start(job, workerId, token, time.GetUtcNow(), Lease), ct);
+    public Task<TranscodeJob?> RenewAsync(string jobId, string workerId, long token, CancellationToken ct = default) =>
+        ApplyAsync(jobId, job => TranscodeJobTransitions.Renew(job, workerId, token, time.GetUtcNow(), Lease), ct);
     public Task<TranscodeJob?> ReportAsync(string jobId, string workerId, long token, string stage, int progress, CancellationToken ct = default) =>
         ApplyAsync(jobId, job => TranscodeJobTransitions.Report(job, workerId, token, time.GetUtcNow(), Lease, stage, progress), ct);
     public Task<TranscodeJob?> CompleteAsync(string jobId, string workerId, long token, CancellationToken ct = default) =>
@@ -107,9 +122,11 @@ public sealed class TranscodeJobQueue(IDocumentStore<TranscodeJob> store, TimePr
     public Task<TranscodeJob?> FailAsync(string jobId, string workerId, long token, string error, bool retry, CancellationToken ct = default) =>
         ApplyAsync(jobId, job => TranscodeJobTransitions.Fail(job, workerId, token, time.GetUtcNow(), error, retry, MaxAttempts), ct);
 
+    private static bool IsJobId(string value) => value is { Length: 32 } && value.All(Uri.IsHexDigit);
+
     private async Task<TranscodeJob?> ApplyAsync(string jobId, Func<TranscodeJob, TranscodeJob?> change, CancellationToken ct)
     {
-        if (jobId is not { Length: 32 } || !jobId.All(Uri.IsHexDigit)) return null;
+        if (!IsJobId(jobId)) return null;
         for (var attempt = 0; attempt < 3; attempt++)
         {
             var found = await store.GetAsync(jobId, ct);

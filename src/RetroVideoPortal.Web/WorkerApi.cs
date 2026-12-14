@@ -7,7 +7,7 @@ public sealed record WorkerRegisterRequest(string WorkerId, string Code);
 public sealed record WorkerHeartbeatRequest(string? Platform, string? Version, string? Encoders);
 public sealed record JobReportRequest(long FencingToken, string? Stage, int Progress);
 public sealed record JobFailRequest(long FencingToken, string? Error, bool Retry);
-public sealed record JobCompleteRequest(long FencingToken);
+public sealed record JobTokenRequest(long FencingToken);
 
 /// <summary>
 /// Worker-API v1, standardmäßig nicht registriert (Workers:ApiEnabled). Authentifizierung über die
@@ -31,20 +31,52 @@ public static class WorkerApi
             return Results.Ok(new { worker.Draining });
         });
 
+        api.MapPost("/capabilities", async (WorkerHeartbeatRequest request, HttpContext http, WorkerRegistry registry, CancellationToken ct) =>
+        {
+            if (await Authenticate(http, registry, ct) is not { } worker) return Results.Unauthorized();
+            await registry.HeartbeatAsync(worker.WorkerId, request.Platform ?? "", request.Version ?? "", request.Encoders ?? "", ct);
+            return Results.Ok();
+        });
+
+        api.MapGet("/configuration", async (HttpContext http, WorkerRegistry registry, IConfiguration config, CancellationToken ct) =>
+            await Authenticate(http, registry, ct) is not { } worker ? Results.Unauthorized()
+            : Results.Ok(new
+            {
+                Mode = Mode(config).ToString(), worker.Draining,
+                LeaseSeconds = (int)TranscodeJobQueue.Lease.TotalSeconds,
+                HeartbeatSeconds = Math.Clamp(config.GetValue("Workers:HeartbeatSeconds", 15), 5, 60),
+                PollIntervalSeconds = Math.Clamp(config.GetValue("Workers:PollIntervalSeconds", 10), 2, 300)
+            }));
+
         api.MapPost("/jobs/claim", async (HttpContext http, WorkerRegistry registry, TranscodeJobQueue queue, IConfiguration config, CancellationToken ct) =>
         {
             if (await Authenticate(http, registry, ct) is not { } worker) return Results.Unauthorized();
-            if (worker.Draining) return Results.NoContent();
-            var job = await queue.ClaimAsync(worker.WorkerId, StorageIdentity(config), ct);
+            if (worker.Draining || !WorkerModes.Allows(Mode(config), worker.IsLocal)) return Results.NoContent();
+            var job = await queue.ClaimAsync(worker.WorkerId, WorkerStorage.Identity(config), ct);
             // Ohne Besitzerkennung: der Worker braucht sie nicht.
             return job is null ? Results.NoContent() : Results.Ok(new { job.JobId, job.FencingToken, job.SourceETag, job.OutputGeneration, job.LeaseExpiresUtc });
+        });
+
+        api.MapPost("/jobs/{id}/start", async (string id, JobTokenRequest request, HttpContext http, WorkerRegistry registry, TranscodeJobQueue queue, CancellationToken ct) =>
+            await Authenticate(http, registry, ct) is not { } worker ? Results.Unauthorized()
+            : Result(await queue.StartAsync(id, worker.WorkerId, request.FencingToken, ct)));
+
+        api.MapPost("/jobs/{id}/renew", async (string id, JobTokenRequest request, HttpContext http, WorkerRegistry registry, TranscodeJobQueue queue, CancellationToken ct) =>
+            await Authenticate(http, registry, ct) is not { } worker ? Results.Unauthorized()
+            : Result(await queue.RenewAsync(id, worker.WorkerId, request.FencingToken, ct)));
+
+        api.MapGet("/jobs/{id}/instructions", async (string id, long fencingToken, HttpContext http, WorkerRegistry registry, TranscodeJobQueue queue, CancellationToken ct) =>
+        {
+            if (await Authenticate(http, registry, ct) is not { } worker) return Results.Unauthorized();
+            return await queue.GetHeldAsync(id, worker.WorkerId, fencingToken, ct) is not { } job ? Results.Conflict()
+                : Results.Ok(new { job.JobId, job.JobType, job.SourceBlob, job.SourceETag, job.OutputGeneration, job.ConfigurationVersion, job.ConfigurationSnapshot });
         });
 
         api.MapPost("/jobs/{id}/progress", async (string id, JobReportRequest request, HttpContext http, WorkerRegistry registry, TranscodeJobQueue queue, CancellationToken ct) =>
             await Authenticate(http, registry, ct) is not { } worker ? Results.Unauthorized()
             : Result(await queue.ReportAsync(id, worker.WorkerId, request.FencingToken, request.Stage ?? "", request.Progress, ct)));
 
-        api.MapPost("/jobs/{id}/complete", async (string id, JobCompleteRequest request, HttpContext http, WorkerRegistry registry, TranscodeJobQueue queue, CancellationToken ct) =>
+        api.MapPost("/jobs/{id}/complete", async (string id, JobTokenRequest request, HttpContext http, WorkerRegistry registry, TranscodeJobQueue queue, CancellationToken ct) =>
             await Authenticate(http, registry, ct) is not { } worker ? Results.Unauthorized()
             : Result(await queue.CompleteAsync(id, worker.WorkerId, request.FencingToken, ct)));
 
@@ -53,8 +85,7 @@ public static class WorkerApi
             : Result(await queue.FailAsync(id, worker.WorkerId, request.FencingToken, request.Error ?? "", request.Retry, ct)));
     }
 
-    public static string StorageIdentity(IConfiguration config) =>
-        string.Equals(config["Storage:AuthMode"], "Entra", StringComparison.OrdinalIgnoreCase) ? "azure:" + config["Storage:AccountName"] : "local";
+    private static WorkerMode Mode(IConfiguration config) => WorkerModes.Parse(config["Workers:Mode"]);
 
     private static Task<WorkerRecord?> Authenticate(HttpContext http, WorkerRegistry registry, CancellationToken ct) =>
         registry.AuthenticateAsync(http.Request.Headers["X-Worker-Id"].ToString(), http.Request.Headers["X-Worker-Key"].ToString(), ct);

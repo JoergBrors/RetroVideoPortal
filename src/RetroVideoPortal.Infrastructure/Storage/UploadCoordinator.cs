@@ -1,11 +1,13 @@
 using RetroVideoPortal.Core;
+using RetroVideoPortal.Infrastructure.Workers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace RetroVideoPortal.Infrastructure.Storage;
 
 public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store, IConfiguration config,
-    ILogger<UploadCoordinator> logger, IOptions<UploadRuntimeSettings> runtimeOptions)
+    ILogger<UploadCoordinator> logger, IOptions<UploadRuntimeSettings> runtimeOptions,
+    TranscodeJobQueue? transcodeJobs = null)
 {
     private readonly UploadRuntimeSettings _runtime = runtimeOptions.Value;
     private readonly long _ownerQuota = config.GetValue<long>("Uploads:MaxBytesPerUser", 10L * 1024 * 1024 * 1024);
@@ -208,6 +210,7 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
             }
             logger.LogInformation("Upload.Completed UploadId {UploadId} VerificationDurationMs {VerificationDurationMs}", uploadId, (DateTimeOffset.UtcNow - verificationStarted).TotalMilliseconds);
             logger.LogInformation("Upload.StatusPersisted UploadId {UploadId} Status {Status}", uploadId, UploadStatus.Completed);
+            await EnqueueTranscodeAsync(storedVideo, finalBlobName, verified.ETag);
             return storedVideo;
         }
         catch (UploadVerificationInProgressException)
@@ -221,6 +224,21 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
                 await store.UpdateUploadSessionAsync(latest, latest with { Status = UploadStatus.Failed, VerificationStartedUtc = null, FailureReasonCode = "FINALIZATION_FAILED" }, CancellationToken.None);
             logger.LogError("Upload.VerificationFailed UploadId {UploadId}", uploadId);
             throw;
+        }
+    }
+
+    /// <summary>Der Upload ist zu diesem Zeitpunkt abgeschlossen; ein Fehler beim Anlegen des Jobs darf ihn nicht kippen.</summary>
+    private async Task EnqueueTranscodeAsync(VideoVersion video, string blobName, string etag)
+    {
+        if (transcodeJobs is null || !config.GetValue("Workers:ApiEnabled", false)) return;
+        try
+        {
+            await transcodeJobs.EnqueueAsync(video.Id, video.OwnerId, blobName, etag, WorkerStorage.Identity(config),
+                CancellationToken.None, System.Text.Json.JsonSerializer.Serialize(HlsProfile.Legacy));
+        }
+        catch (Exception exception)
+        {
+            logger.LogError("Transcode.EnqueueFailed VideoId {VideoId} Error {Error}", video.Id, exception.GetType().Name);
         }
     }
 

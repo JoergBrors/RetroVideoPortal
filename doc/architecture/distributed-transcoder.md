@@ -17,9 +17,17 @@ bei 4 CPUs einschließlich Upload nach Azurite, während auf demselben Rechner w
 
 ## Zielbild und Reihenfolge
 
-1. P1 (begonnen): Jobmodell, ETag-Übernahme, Leases, Fencing, Maschinenidentität, Worker-API. Standardmäßig aus.
-2. P2: Docker-Worker nutzt die API, Bootstrap-Registrierung, eigenes Volume, kein Portalvolume mehr. Portal erzeugt Jobs nach der Finalisierung; der Storage-Abgleich bleibt als Recovery.
+1. P1 (umgesetzt, standardmäßig aus): Jobmodell, ETag-Übernahme, Leases, Fencing, Maschinenidentität, Worker-API, Betriebsarten, Job beim Upload-Abschluss. Die API ist über HTTP mit Speicher im Arbeitsspeicher getestet, nicht gegen Table Storage.
+2. P2: Docker-Worker nutzt die API, Bootstrap-Registrierung, eigenes Volume, kein Portalvolume mehr. Der Storage-Abgleich bleibt als Recovery für Jobs, deren Anlage fehlschlug.
 3. P6 ist Voraussetzung für die Trennung in P2: ohne jobbezogene SAS hätte der Worker keinen Storage-Zugriff. Die SAS-Ausgabe (`/jobs/{id}/credentials`) wird daher mit P2 umgesetzt.
+
+## Worker-API v1 (`/api/workers/v1`, nur mit `Workers:ApiEnabled=true`)
+
+`POST register`, `heartbeat`, `capabilities`, `jobs/claim`, `jobs/{id}/start|progress|renew|complete|fail`;
+`GET configuration`, `jobs/{id}/instructions?fencingToken=`. `credentials` folgt mit P2.
+
+`Workers:Mode`: `Local` (Standard), `Hybrid`, `RemoteOnly`; wird bei jeder Übernahme neu gelesen, laufende Jobs bleiben bestehen.
+Ein Job erhält beim Anlegen das Profil `Legacy` (entspricht dem bisherigen Konverter) als Momentaufnahme.
 
 ## Entscheidungen
 

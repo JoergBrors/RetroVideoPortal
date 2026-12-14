@@ -8,7 +8,8 @@ public sealed record TranscodeJob(
     DateTimeOffset CreatedUtc, int Priority = 0, TranscodeJobState State = TranscodeJobState.Queued,
     string AssignedWorkerId = "", int Attempt = 0, DateTimeOffset? LeaseExpiresUtc = null, long FencingToken = 0,
     string ConfigurationSnapshot = "", int Progress = 0, string Stage = "",
-    DateTimeOffset? StartedUtc = null, DateTimeOffset? CompletedUtc = null, string LastError = "", string OutputGeneration = "")
+    DateTimeOffset? StartedUtc = null, DateTimeOffset? CompletedUtc = null, string LastError = "", string OutputGeneration = "",
+    string JobType = "hls", int ConfigurationVersion = 0)
 {
     public bool IsActive => State is TranscodeJobState.Assigned or TranscodeJobState.Running;
     public bool IsClaimable(DateTimeOffset now) =>
@@ -38,10 +39,17 @@ public static class TranscodeJobTransitions
     public static bool Holds(TranscodeJob job, string workerId, long fencingToken, DateTimeOffset now) =>
         job.IsActive && job.AssignedWorkerId == workerId && job.FencingToken == fencingToken && job.LeaseExpiresUtc > now;
 
+    public static TranscodeJob? Start(TranscodeJob job, string workerId, long token, DateTimeOffset now, TimeSpan lease) =>
+        !Holds(job, workerId, token, now) ? null : job with { State = TranscodeJobState.Running, LeaseExpiresUtc = now + lease };
+
+    /// <summary>Verlängert nur die Lease; Stufe und Fortschritt bleiben unverändert.</summary>
+    public static TranscodeJob? Renew(TranscodeJob job, string workerId, long token, DateTimeOffset now, TimeSpan lease) =>
+        !Holds(job, workerId, token, now) ? null : job with { LeaseExpiresUtc = now + lease };
+
     public static TranscodeJob? Report(TranscodeJob job, string workerId, long token, DateTimeOffset now, TimeSpan lease, string stage, int progress) =>
         !Holds(job, workerId, token, now) ? null : job with
         {
-            State = TranscodeJobState.Running, Stage = stage, Progress = Math.Clamp(progress, 0, 99), LeaseExpiresUtc = now + lease
+            State = TranscodeJobState.Running, Stage = stage.Length > 50 ? stage[..50] : stage, Progress = Math.Clamp(progress, 0, 99), LeaseExpiresUtc = now + lease
         };
 
     public static TranscodeJob? Complete(TranscodeJob job, string workerId, long token, DateTimeOffset now) =>
@@ -66,4 +74,30 @@ public static class TranscodeJobTransitions
 public sealed record WorkerRecord(
     string WorkerId, string Name, DateTimeOffset CreatedUtc, string RegistrationCodeHash = "", DateTimeOffset? RegistrationExpiresUtc = null,
     string SecretHash = "", bool Enabled = true, bool Draining = false, bool Revoked = false,
-    string Platform = "", string Version = "", string Encoders = "", DateTimeOffset? LastHeartbeatUtc = null);
+    string Platform = "", string Version = "", string Encoders = "", DateTimeOffset? LastHeartbeatUtc = null, bool IsLocal = false);
+
+/// <summary>Betriebsart: Welche Worker dürfen Jobs übernehmen. Unbekannte Werte gelten als Local.</summary>
+public enum WorkerMode { Local, Hybrid, RemoteOnly }
+
+public static class WorkerModes
+{
+    public static WorkerMode Parse(string? value) =>
+        Enum.TryParse<WorkerMode>(value, true, out var mode) && Enum.IsDefined(mode) ? mode : WorkerMode.Local;
+
+    public static bool Allows(WorkerMode mode, bool isLocal) => mode switch
+    {
+        WorkerMode.Hybrid => true,
+        WorkerMode.RemoteOnly => !isLocal,
+        _ => isLocal
+    };
+}
+
+public sealed record HlsRendition(int Height, int VideoKbps, int AudioKbps);
+
+/// <summary>Beim Anlegen in den Job kopiert; spätere Änderungen wirken nur auf neue Jobs.</summary>
+public sealed record HlsProfile(string Name, string Preset, int SegmentSeconds, IReadOnlyList<HlsRendition> Renditions)
+{
+    /// <summary>Entspricht dem bisherigen Konverter.</summary>
+    public static HlsProfile Legacy { get; } = new("Legacy", "veryfast", 4,
+        [new(1080, 5000, 128), new(720, 2800, 128), new(480, 1400, 128), new(360, 800, 128), new(240, 350, 64)]);
+}
