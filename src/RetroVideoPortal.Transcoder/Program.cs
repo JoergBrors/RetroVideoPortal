@@ -9,6 +9,9 @@ using RetroVideoPortal.Infrastructure.Storage;
 using RetroVideoPortal.Core;
 using RetroVideoPortal.Transcoder;
 
+// Mit Befehl (rvp-worker register|run|...) arbeitet der Prozess als externer Worker.
+if (args.Length > 0) return await Cli.RunAsync(args);
+
 // Mit Portaladresse arbeitet der Prozess als Worker über die API; sonst wie bisher direkt am Storage.
 if (Environment.GetEnvironmentVariable("Worker__PortalUrl") is { Length: > 0 } portalUrl)
 {
@@ -17,12 +20,12 @@ if (Environment.GetEnvironmentVariable("Worker__PortalUrl") is { Length: > 0 } p
     try
     {
         await new ApiWorker(new Uri(portalUrl.TrimEnd('/') + "/"),
-            Environment.GetEnvironmentVariable("Worker__IdentityDirectory") ?? "/identity",
+            new FileIdentityStore(Environment.GetEnvironmentVariable("Worker__IdentityDirectory") ?? "/identity"),
             Environment.GetEnvironmentVariable("Worker__BootstrapFile") ?? "/bootstrap/local-worker.json",
             Environment.GetEnvironmentVariable("Worker__WorkDirectory") ?? "/work").RunAsync(stop.Token);
     }
     catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-    return;
+    return 0;
 }
 
 // HLS-Konverter: liest fertige MP4-Versionen und legt je Film einen privaten Container an.

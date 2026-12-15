@@ -10,20 +10,25 @@ namespace RetroVideoPortal.Transcoder;
 public static class Conversion
 {
     /// <summary>Schnelle MP4 und Vorschaubild für Formate, die kein Browser abspielt.</summary>
-    public static async Task<MediaProbe> ProbeAsync(string file, CancellationToken ct) => MediaProbe.Parse(await RunAsync("ffprobe",
+    /// <summary>Erzeugt eine reproduzierbare Testquelle (1080p, 25 fps, mit Ton) ohne echte Mediendaten.</summary>
+    public static Task GenerateTestSourceAsync(string path, int seconds, CancellationToken ct) => RunAsync(Tools.Ffmpeg,
+        ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=25", "-f", "lavfi", "-i", "sine=frequency=440", "-t", $"{seconds}",
+         "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-y", path], ct);
+
+    public static async Task<MediaProbe> ProbeAsync(string file, CancellationToken ct) => MediaProbe.Parse(await RunAsync(Tools.Ffprobe,
         ["-v", "error", "-show_entries", "stream=codec_type,width,height:stream_disposition=attached_pic:format=duration", "-of", "json", file], ct));
 
     public static async Task CreatePlayableAsync(string source, string output, MediaProbe probe, Action<int> progress, CancellationToken ct)
     {
         var duration = probe.DurationSeconds;
         // "ultrafast": größte Geschwindigkeit, dafür größere Datei. Ungerade Maße werden für H.264 abgerundet.
-        await RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-i", source, "-map", "0:V:0", "-map", "0:a:0?", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+        await RunAsync(Tools.Ffmpeg, ["-nostdin", "-v", "error", "-i", source, "-map", "0:V:0", "-map", "0:a:0?", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
             "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart",
             Path.Combine(output, MediaFormats.PlayableCopy)], ct, Percent(progress, duration, 0, 1));
         // Ein fehlendes Vorschaubild macht die MP4 nicht unbrauchbar.
         try
         {
-            await RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-i", source, "-map", "0:V:0", "-vf", "thumbnail,scale=320:-2", "-frames:v", "1",
+            await RunAsync(Tools.Ffmpeg, ["-nostdin", "-v", "error", "-i", source, "-map", "0:V:0", "-vf", "thumbnail,scale=320:-2", "-frames:v", "1",
                 Path.Combine(output, HlsLayout.Thumbnail)], ct);
         }
         catch (InvalidDataException) { Console.Error.WriteLine("Thumbnail.Skipped"); }
@@ -71,7 +76,7 @@ public static class Conversion
         string encoder, string vaapiDevice, Action<int> progress, CancellationToken ct)
     {
         foreach (var rung in rungs) Directory.CreateDirectory(Path.Combine(output, rung.Name));
-        await RunAsync("ffmpeg", FfmpegArgs.MultiRendition(source, probe, rungs, profile, encoder, vaapiDevice), ct, Percent(progress, probe.DurationSeconds, 0, 1), output);
+        await RunAsync(Tools.Ffmpeg, FfmpegArgs.MultiRendition(source, probe, rungs, profile, encoder, vaapiDevice), ct, Percent(progress, probe.DurationSeconds, 0, 1), output);
         // FFmpeg nummeriert die Init-Dateien (init_0.mp4, ...); die Ablage bleibt wie bisher bei init.mp4 je Stufe.
         foreach (var rung in rungs)
         {
@@ -94,7 +99,7 @@ public static class Conversion
         {
             var rung = rungs[step];
             var folder = Directory.CreateDirectory(Path.Combine(output, rung.Name)).FullName;
-            await RunAsync("ffmpeg", FfmpegArgs.SingleRendition(source, probe, rung, profile, encoder, vaapiDevice, folder), ct, Percent(progress, probe.DurationSeconds, step, rungs.Count));
+            await RunAsync(Tools.Ffmpeg, FfmpegArgs.SingleRendition(source, probe, rung, profile, encoder, vaapiDevice, folder), ct, Percent(progress, probe.DurationSeconds, step, rungs.Count));
             var factor = (double)rung.ScaledShortSide / Math.Min(probe.Width, probe.Height);
             var audio = probe.HasAudio ? rung.AudioKbps : 0;
             master.Append($"#EXT-X-STREAM-INF:BANDWIDTH={(rung.VideoKbps * 11 / 10 + audio) * 1000},RESOLUTION={(int)Math.Round(probe.Width * factor / 2) * 2}x{(int)Math.Round(probe.Height * factor / 2) * 2}\n{rung.Name}/index.m3u8\n");
@@ -110,13 +115,13 @@ public static class Conversion
     {
         var working = new List<string> { Encoders.Cpu };
         IReadOnlySet<string> listed;
-        try { listed = Encoders.Listed(await RunAsync("ffmpeg", ["-hide_banner", "-encoders"], ct)); }
+        try { listed = Encoders.Listed(await RunAsync(Tools.Ffmpeg, ["-hide_banner", "-encoders"], ct)); }
         catch (InvalidDataException) { return working; }
         foreach (var candidate in Encoders.HardwarePreference.Where(listed.Contains))
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
             limit.CancelAfter(TimeSpan.FromSeconds(30));
-            try { await RunAsync("ffmpeg", FfmpegArgs.TestEncode(candidate, vaapiDevice), limit.Token); working.Add(candidate); Console.WriteLine($"Encoder.Available {candidate}"); }
+            try { await RunAsync(Tools.Ffmpeg, FfmpegArgs.TestEncode(candidate, vaapiDevice), limit.Token); working.Add(candidate); Console.WriteLine($"Encoder.Available {candidate}"); }
             catch (InvalidDataException e) { Console.WriteLine($"Encoder.Unavailable {candidate}: {e.Message}"); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { Console.WriteLine($"Encoder.Unavailable {candidate}: Timeout"); }
         }

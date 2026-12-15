@@ -68,6 +68,8 @@ public static class WorkerApi
             if (worker.Draining || settings.Current.Paused || !WorkerModes.Allows(settings.Current.Mode, worker.IsLocal)) return Results.NoContent();
             // HLS_AZURE_ENABLED=false: keine Konvertierung gegen den Azure-Storage.
             if (WorkerStorage.Identity(config).StartsWith("azure:", StringComparison.Ordinal) && !config.GetValue("Workers:AzureEnabled", true)) return Results.NoContent();
+            // Bei lokalem Storage braucht ein externer Worker eine von außen erreichbare Adresse; ohne sie bekäme er Aufträge, die er nie bearbeiten kann.
+            if (!worker.IsLocal && WorkerStorage.Identity(config) == "local" && TranscodePublisher.TransferEndpoint(config) is null) return Results.NoContent();
             var now = TimeProvider.System.GetUtcNow();
             var online = (await registry.ListAsync(ct)).Where(w => TranscodeStatistics.IsOnline(w, now) && !w.Draining).ToList();
             var strategy = settings.Current.Strategy;

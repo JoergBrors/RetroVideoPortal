@@ -17,5 +17,6 @@
   <ItemGroup>
     <ProjectReference Include="../../src/RetroVideoPortal.Infrastructure/RetroVideoPortal.Infrastructure.csproj" />
     <ProjectReference Include="../../src/RetroVideoPortal.Web/RetroVideoPortal.Web.csproj" />
+    <ProjectReference Include="../../src/RetroVideoPortal.Transcoder/RetroVideoPortal.Transcoder.csproj" />
   </ItemGroup>
 </Project>

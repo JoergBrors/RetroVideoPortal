@@ -22,12 +22,13 @@ public sealed class WorkerApiTests
         public async ValueTask DisposeAsync() { Http.Dispose(); await App.DisposeAsync(); }
     }
 
-    private static async Task<Host> StartAsync(string mode, bool allowHttp = true)
+    private static async Task<Host> StartAsync(string mode, bool allowHttp = true, bool transferEndpoint = true)
     {
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Configuration["Workers:Mode"] = mode;
+        if (transferEndpoint) builder.Configuration["Workers:TransferEndpoint"] = "https://blob.example.org";
         builder.Configuration["DataDirectory"] = Directory.CreateTempSubdirectory("api-test-").FullName;
         builder.Services.AddRateLimiter(o => o.AddPolicy("general-api", _ => RateLimitPartition.GetNoLimiter("test")));
         builder.Services.AddSingleton(TimeProvider.System);
@@ -117,6 +118,15 @@ public sealed class WorkerApiTests
         // Ohne Neustart wieder freigegeben.
         Assert.Empty(settings.Save(s => s with { Paused = false }));
         Assert.Equal(HttpStatusCode.OK, (await ClaimAsync(host)).StatusCode);
+    }
+
+    [Fact]
+    public async Task ExternalWorkerGetsNoJobsWithoutReachableTransferEndpoint()
+    {
+        await using var host = await StartAsync("Hybrid", transferEndpoint: false);
+        await host.Queue.EnqueueAsync("video", "owner", "blob", "etag", "local");
+        await SignInAsync(host, isLocal: false);
+        Assert.Equal(HttpStatusCode.NoContent, (await ClaimAsync(host)).StatusCode);
     }
 
     [Fact]

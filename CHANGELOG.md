@@ -1,5 +1,14 @@
 # Changelog
 
+## Unveröffentlicht — Verteilter Transcoder, Paket P6 (externe Worker)
+
+- `rvp-worker` als Kommandozeile: `register`, `run`, `status`, `doctor`, `benchmark`, `unregister`, `version`. Registrierung nur über HTTPS (Klartext nur mit `--allow-insecure-localhost` für localhost); der Code ist einmalig, der Schlüssel liegt im Schlüsselspeicher des Systems (Windows DPAPI, macOS-Schlüsselbund, Linux Secret Service, sonst Datei mit Modus 0600) und nie in der Konfigurationsdatei oder im Protokoll.
+- Eigenständige Builds (self-contained, eine Datei) für linux-x64/arm64, osx-arm64/x64, win-x64/arm64 mit `scripts/worker/publish.ps1|sh`; Skripte zum Installieren, Aktualisieren, Starten, Stoppen, Entfernen und Messen unter `scripts/worker/{windows,macos,linux}` (Benutzerdienste ohne Administratorrechte).
+- FFmpeg/FFprobe-Pfade einstellbar (`--ffmpeg`, `--ffprobe`, `FFMPEG_PATH`, `FFPROBE_PATH`).
+- Scheduling-Strategien: Ausgewogen, Hardware zuerst, Schnellster zuerst (nach gemessenem Benchmark), Nur lokal, Nur extern, Manuell; Aufträge lassen sich einem Worker zuweisen.
+- Externe Worker bei lokalem Storage nutzen `Workers:TransferEndpoint` (nie localhost oder docker-interne Namen); ohne ihn erhalten sie keine Aufträge. Bei Azure-Storage gelten die jobbezogenen SAS wie beim lokalen Worker.
+- Neue Worker-API: `POST /benchmark`, `POST /unregister`.
+
 ## Unveröffentlicht — Verteilter Transcoder, Paket P5 (Adminoberfläche)
 
 - Neue Seite „Videokonvertierung“ (nur Administratoren) mit den Bereichen Allgemein, Performance-Profile, Qualitätsstufen, Hardware, Worker, Job-Warteschlange, Temp-Speicher, Monitoring und Diagnose.

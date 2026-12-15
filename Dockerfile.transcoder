@@ -13,4 +13,4 @@ COPY --from=build /app/publish .
 RUN mkdir -p /identity /work && chown $APP_UID:$APP_UID /identity /work
 ENV TMPDIR=/work
 USER $APP_UID
-ENTRYPOINT ["dotnet", "RetroVideoPortal.Transcoder.dll"]
+ENTRYPOINT ["dotnet", "rvp-worker.dll"]

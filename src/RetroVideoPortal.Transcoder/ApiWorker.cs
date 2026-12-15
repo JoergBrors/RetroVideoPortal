@@ -11,16 +11,14 @@ using RetroVideoPortal.Infrastructure.Workers;
 namespace RetroVideoPortal.Transcoder;
 
 /// <summary>Worker, der Aufträge über die Portal-API holt. Er kennt weder Portaldaten noch Storage-Schlüssel.</summary>
-public sealed class ApiWorker(Uri portal, string identityDirectory, string bootstrapFile, string workDirectory)
+public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? bootstrapFile, string workDirectory)
 {
-    private sealed record Identity(string WorkerId, string Secret);
     private sealed record Bootstrap(string WorkerId, string Code);
     private sealed record Claim(string JobId, string JobType, long FencingToken);
     private sealed record Instructions(string SourceBlob, string SourceETag, string ConfigurationSnapshot);
     private sealed record Credentials(Uri SourceUrl, Uri OutputUrl);
 
     private readonly HttpClient _http = new() { BaseAddress = portal, Timeout = TimeSpan.FromMinutes(2) };
-    private readonly string _identityFile = Path.Combine(identityDirectory, "worker.json");
     // Globale Werte vom Portal ersetzen die Startwerte; Grenzen aus der Umgebung des Workers behalten Vorrang.
     private volatile Settings _global = new();
     private sealed record Settings(int HeartbeatSeconds = 0, int PollIntervalSeconds = 0, string Encoder = "auto", int UploadParallelism = 16,
@@ -51,7 +49,7 @@ public sealed class ApiWorker(Uri portal, string identityDirectory, string boots
     private readonly string _vaapiDevice = Environment.GetEnvironmentVariable("WORKER_VAAPI_DEVICE") ?? "/dev/dri/renderD128";
     private List<string> _working = [Encoders.Cpu];
     private readonly SemaphoreSlim _registering = new(1, 1);
-    private Identity? _identity;
+    private WorkerIdentity? _identity;
 
     private static TimeSpan Seconds(string name, int fallback, int min, int max) =>
         TimeSpan.FromSeconds(int.TryParse(Environment.GetEnvironmentVariable(name), out var value) ? Math.Clamp(value, min, max) : fallback);
@@ -258,35 +256,40 @@ public sealed class ApiWorker(Uri portal, string identityDirectory, string boots
         }
     }
 
-    private async Task<Identity?> IdentityAsync(CancellationToken ct)
+    private async Task<WorkerIdentity?> IdentityAsync(CancellationToken ct)
     {
         if (_identity is not null) return _identity;
         await _registering.WaitAsync(ct);
         try
         {
-            if (_identity is null && File.Exists(_identityFile)) _identity = JsonSerializer.Deserialize<Identity>(await File.ReadAllTextAsync(_identityFile, ct));
+            _identity ??= identities.Load();
             if (_identity is null) await RegisterAsync(ct);
             return _identity;
         }
         finally { _registering.Release(); }
     }
 
-    private async Task ReRegisterAsync(Identity rejected, CancellationToken ct)
+    private async Task ReRegisterAsync(WorkerIdentity rejected, CancellationToken ct)
     {
         await _registering.WaitAsync(ct);
-        try { if (_identity == rejected) await RegisterAsync(ct); }
+        try
+        {
+            if (_identity != rejected) return;
+            // Nur der mitgelieferte Worker kann sich mit einem Bootstrap-Code selbst erneuern; ein externer wurde widerrufen.
+            if (bootstrapFile is null) Console.Error.WriteLine("Worker.Rejected Das Portal lehnt den Schlüssel ab. Neu registrieren: rvp-worker register");
+            else await RegisterAsync(ct);
+        }
         finally { _registering.Release(); }
     }
 
     private async Task RegisterAsync(CancellationToken ct)
     {
-        if (!File.Exists(bootstrapFile)) return;
+        if (bootstrapFile is null || !File.Exists(bootstrapFile)) return;
         var bootstrap = JsonSerializer.Deserialize<Bootstrap>(await File.ReadAllTextAsync(bootstrapFile, ct))!;
         using var response = await _http.PostAsJsonAsync("api/workers/v1/register", new { bootstrap.WorkerId, bootstrap.Code }, ct);
         if (!response.IsSuccessStatusCode) return;
-        _identity = (await response.Content.ReadFromJsonAsync<Identity>(ct))!;
-        await File.WriteAllTextAsync(_identityFile, JsonSerializer.Serialize(_identity), ct);
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(_identityFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        _identity = (await response.Content.ReadFromJsonAsync<WorkerIdentity>(ct))!;
+        identities.Save(_identity);
         Console.WriteLine("Worker.Registered");
     }
 }
