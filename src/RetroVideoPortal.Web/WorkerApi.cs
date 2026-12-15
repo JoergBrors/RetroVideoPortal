@@ -39,20 +39,23 @@ public static class WorkerApi
             return Results.Ok();
         });
 
-        api.MapGet("/configuration", async (HttpContext http, WorkerRegistry registry, IConfiguration config, CancellationToken ct) =>
-            await Authenticate(http, registry, ct) is not { } worker ? Results.Unauthorized()
-            : Results.Ok(new
-            {
-                Mode = Mode(config).ToString(), worker.Draining,
-                LeaseSeconds = (int)TranscodeJobQueue.Lease.TotalSeconds,
-                HeartbeatSeconds = Math.Clamp(config.GetValue("Workers:HeartbeatSeconds", 15), 5, 60),
-                PollIntervalSeconds = Math.Clamp(config.GetValue("Workers:PollIntervalSeconds", 10), 2, 300)
-            }));
-
-        api.MapPost("/jobs/claim", async (JobClaimRequest? request, HttpContext http, WorkerRegistry registry, TranscodeJobQueue queue, IConfiguration config, CancellationToken ct) =>
+        api.MapGet("/configuration", async (HttpContext http, WorkerRegistry registry, TranscodeSettingsService settings, CancellationToken ct) =>
         {
             if (await Authenticate(http, registry, ct) is not { } worker) return Results.Unauthorized();
-            if (worker.Draining || !WorkerModes.Allows(Mode(config), worker.IsLocal)) return Results.NoContent();
+            var s = settings.Current;
+            // Globale Werte; ein Deployment-Limit des Workers (Umgebung) kann sie nur verkleinern bzw. vergrößern (Mindestplatz).
+            return Results.Ok(new
+            {
+                Mode = s.Mode.ToString(), worker.Draining, s.Paused, ConfigurationVersion = s.Version,
+                LeaseSeconds = (int)TranscodeJobQueue.Lease.TotalSeconds, s.HeartbeatSeconds, s.PollIntervalSeconds,
+                s.Encoder, s.UploadParallelism, s.CacheSizeGb, s.MinFreeDiskGb, s.RetentionHours, JobTimeoutMinutes = settings.EffectiveJobTimeoutMinutes()
+            });
+        });
+
+        api.MapPost("/jobs/claim", async (JobClaimRequest? request, HttpContext http, WorkerRegistry registry, TranscodeJobQueue queue, TranscodeSettingsService settings, IConfiguration config, CancellationToken ct) =>
+        {
+            if (await Authenticate(http, registry, ct) is not { } worker) return Results.Unauthorized();
+            if (worker.Draining || settings.Current.Paused || !WorkerModes.Allows(settings.Current.Mode, worker.IsLocal)) return Results.NoContent();
             // HLS_AZURE_ENABLED=false: keine Konvertierung gegen den Azure-Storage.
             if (WorkerStorage.Identity(config).StartsWith("azure:", StringComparison.Ordinal) && !config.GetValue("Workers:AzureEnabled", true)) return Results.NoContent();
             var job = await queue.ClaimAsync(worker.WorkerId, WorkerStorage.Identity(config), ct, request?.JobTypes);
@@ -109,8 +112,6 @@ public static class WorkerApi
         if (job is not null && publisher is not null) await publisher.WriteStatusAsync(job, ct);
         return job;
     }
-
-    private static WorkerMode Mode(IConfiguration config) => WorkerModes.Parse(config["Workers:Mode"]);
 
     private static Task<WorkerRecord?> Authenticate(HttpContext http, WorkerRegistry registry, CancellationToken ct) =>
         registry.AuthenticateAsync(http.Request.Headers["X-Worker-Id"].ToString(), http.Request.Headers["X-Worker-Key"].ToString(), ct);

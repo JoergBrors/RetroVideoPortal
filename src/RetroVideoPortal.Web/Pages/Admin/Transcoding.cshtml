@@ -1,0 +1,225 @@
+@page
+@using RetroVideoPortal.Core
+@using RetroVideoPortal.Infrastructure.Workers
+@model RetroVideoPortal.Web.Pages.Admin.TranscodingModel
+@{
+    ViewData["Title"] = "Videokonvertierung";
+    string Ago(DateTimeOffset? at) => at is null ? "nie" : (Model.Now - at.Value) switch { { TotalSeconds: < 90 } s => $"vor {(int)s.TotalSeconds} s", { TotalMinutes: < 120 } m => $"vor {(int)m.TotalMinutes} min", var h => $"vor {(int)h.TotalHours} h" };
+    string Duration(TimeSpan? t) => t is null ? "–" : t.Value.TotalMinutes < 2 ? $"{(int)t.Value.TotalSeconds} s" : $"{(int)t.Value.TotalMinutes} min";
+}
+<h1>Videokonvertierung</h1>
+<nav class="menu" aria-label="Bereiche der Videokonvertierung">
+    @foreach (var (key, title) in RetroVideoPortal.Web.Pages.Admin.TranscodingModel.Sections) { <a asp-page="/Admin/Transcoding" asp-route-section="@key" aria-current="@(Model.Section == key ? "page" : null)">@title</a> }
+</nav>
+@if (TempData["TranscodeNotice"] is string notice) { <p class="notice" role="status">@notice</p> }
+@if (!Model.ApiEnabled)
+{
+    <p class="notice">Die Worker-API ist ausgeschaltet (<code>Workers:ApiEnabled</code>). Einstellungen können vorbereitet werden, Aufträge entstehen aber erst nach dem Einschalten.</p>
+}
+
+@switch (Model.Section)
+{
+    case "general":
+        <section class="box">
+            <h2>Allgemein</h2>
+            <form method="post" asp-page-handler="General">
+                <label>Betriebsart
+                    <select name="mode">
+                        <option value="Local" selected="@(Model.Settings.Mode == WorkerMode.Local)">Lokal – nur der mitgelieferte Docker-Worker</option>
+                        <option value="Hybrid" selected="@(Model.Settings.Mode == WorkerMode.Hybrid)">Hybrid – lokale und externe Worker</option>
+                        <option value="RemoteOnly" selected="@(Model.Settings.Mode == WorkerMode.RemoteOnly)">Nur extern – nur registrierte externe Worker</option>
+                    </select>
+                </label>
+                <label class="field-row"><span><input type="checkbox" name="paused" value="true" checked="@Model.Settings.Paused" /> Warteschlange anhalten (keine neuen Aufträge vergeben)</span></label>
+                <p class="muted">Gilt ohne Neustart. Laufende Aufträge werden nicht abgebrochen und laufen mit ihrem bisherigen Worker zu Ende.</p>
+                <div class="actions"><button type="submit" class="primary">Speichern</button></div>
+            </form>
+        </section>
+        break;
+
+    case "profiles":
+        <section class="box">
+            <h2>Performance-Profile</h2>
+            <form method="post" asp-page-handler="Profile">
+                <label>Profil
+                    <select name="profile">
+                        @foreach (var name in TranscodeProfiles.Names)
+                        {
+                            <option value="@name" selected="@(Model.Settings.Profile == name)">@name@(name switch { "Fast" => " – 720/360 p, schnell, 8 s Segmente", "Balanced" => " – 1080–360 p, 6 s Segmente", "Quality" => " – 1080–240 p, langsam, 4 s Segmente", "Legacy" => " – bisheriges Verhalten (Standard)", _ => " – eigene Stufen" })</option>
+                        }
+                    </select>
+                </label>
+                <div class="field-row">
+                    <label>Preset (nur „Custom“)
+                        <select name="preset">@foreach (var p in TranscodeProfiles.Presets) { <option value="@p" selected="@(Model.Settings.CustomPreset == p)">@p</option> }</select>
+                    </label>
+                    <label>Segmentlänge in Sekunden (nur „Custom“)<input type="number" name="segmentSeconds" min="2" max="10" value="@Model.Settings.CustomSegmentSeconds" /></label>
+                </div>
+                <div class="actions"><button type="submit" class="primary">Speichern</button></div>
+            </form>
+            <p class="muted">Wirksam für neue Aufträge: <strong>@Model.Effective.Name</strong>, Preset @Model.Effective.Preset, Segmente @Model.Effective.SegmentSeconds s, Stufen @string.Join(", ", Model.Effective.Renditions.Select(r => r.Height + "p"))</p>
+            <p class="muted">Bereits angelegte Aufträge behalten ihre Momentaufnahme. Kleinere Quellen werden nie hochskaliert.</p>
+        </section>
+        break;
+
+    case "quality":
+        <section class="box">
+            <h2>Qualitätsstufen</h2>
+            <form method="post" asp-page-handler="Quality">
+                <div class="table-wrap"><table>
+                    <thead><tr><th>Stufe</th><th>Aktiv</th><th>Videobitrate (kbit/s)</th></tr></thead>
+                    <tbody>
+                    @foreach (var height in TranscodeProfiles.Heights)
+                    {
+                        var current = Model.Effective.Renditions.FirstOrDefault(r => r.Height == height);
+                        <tr>
+                            <td>@height p@(height == 2160 ? " (4K, standardmäßig aus)" : "")</td>
+                            <td><input type="checkbox" name="enabled_@height" value="true" checked="@(current is not null)" aria-label="@height p aktiv" /></td>
+                            <td><input type="number" name="kbps_@height" min="100" max="50000" value="@(current?.VideoKbps ?? TranscodeProfiles.DefaultKbps[height])" aria-label="Bitrate @height p" /></td>
+                        </tr>
+                    }
+                    </tbody>
+                </table></div>
+                <p class="muted">Speichern wählt das Profil „Custom“ mit diesen Stufen. Stufen über der Quellauflösung werden übersprungen.</p>
+                <div class="actions"><button type="submit" class="primary">Speichern</button></div>
+            </form>
+        </section>
+        break;
+
+    case "hardware":
+        <section class="box">
+            <h2>Hardware</h2>
+            <form method="post" asp-page-handler="Hardware">
+                <label>Encoder
+                    <select name="encoder">@foreach (var e in Model.KnownEncoders) { <option value="@e" selected="@(Model.Settings.Encoder == e)">@(e == "auto" ? "automatisch (erster funktionierender Hardware-Encoder, sonst CPU)" : e)</option> }</select>
+                </label>
+                <p class="muted">Jeder Worker prüft seine Encoder beim Start mit einem echten Probelauf. Fällt der Wunsch durch, nutzt er die CPU (libx264). Setzt der Worker selbst einen festen Encoder (<code>WORKER_ENCODER</code>), gilt dieser.</p>
+                <div class="actions"><button type="submit" class="primary">Speichern</button></div>
+            </form>
+            <p><strong>Gemeldet von Workern:</strong> @(Model.DetectedEncoders.Any() ? string.Join(", ", Model.DetectedEncoders) : "noch keine Meldung")</p>
+        </section>
+        break;
+
+    case "workers":
+        <section class="box">
+            <h2>Worker</h2>
+            @if (Model.NewWorker is { } created)
+            {
+                <div class="notice" role="alert"><strong>Registrierungscode – nur jetzt sichtbar.</strong> Gültig bis @created.ExpiresUtc.ToString("u"), einmal einlösbar, nur über HTTPS.<br />Worker-ID: <code>@created.WorkerId</code><br />Code: <code>@created.Code</code></div>
+            }
+            <div class="table-wrap"><table>
+                <thead><tr><th>Name</th><th>Art</th><th>Status</th><th>Plattform</th><th>Encoder</th><th>Letzter Kontakt</th><th>Aktion</th></tr></thead>
+                <tbody>
+                @foreach (var w in Model.Workers)
+                {
+                    var state = w.Revoked ? "widerrufen" : !w.Enabled ? "deaktiviert" : w.Draining ? "läuft aus" : w.SecretHash.Length == 0 ? "nicht registriert" : TranscodeStatistics.IsOnline(w, Model.Now) ? "online" : "offline";
+                    <tr>
+                        <td>@w.Name</td><td>@(w.IsLocal ? "lokal" : "extern")</td><td class="@(state == "online" ? "ok" : state is "widerrufen" or "offline" ? "bad" : "")">@state</td>
+                        <td>@(w.Platform.Length > 0 ? w.Platform : "–")</td><td>@(w.Encoders.Length > 0 ? w.Encoders : "–")</td><td>@Ago(w.LastHeartbeatUtc)</td>
+                        <td>
+                            @if (!w.Revoked)
+                            {
+                                <form method="post" asp-page-handler="WorkerEnabled" class="inline"><input type="hidden" name="id" value="@w.WorkerId" /><input type="hidden" name="enabled" value="@(w.Enabled ? "false" : "true")" /><button type="submit">@(w.Enabled ? "Deaktivieren" : "Aktivieren")</button></form>
+                                <form method="post" asp-page-handler="WorkerDrain" class="inline"><input type="hidden" name="id" value="@w.WorkerId" /><input type="hidden" name="draining" value="@(w.Draining ? "false" : "true")" /><button type="submit">@(w.Draining ? "Wieder aufnehmen" : "Auslaufen lassen")</button></form>
+                                <form method="post" asp-page-handler="WorkerRevoke" class="inline" onsubmit="return confirm('Worker widerrufen? Er muss danach neu registriert werden.')"><input type="hidden" name="id" value="@w.WorkerId" /><button type="submit" class="danger">Widerrufen</button></form>
+                            }
+                        </td>
+                    </tr>
+                }
+                @if (Model.Workers.Count == 0) { <tr><td colspan="7" class="muted">Noch kein Worker. Der mitgelieferte Docker-Worker erscheint nach dem Start.</td></tr> }
+                </tbody>
+            </table></div>
+            <h3>Externen Worker registrieren</h3>
+            <form method="post" asp-page-handler="CreateWorker">
+                <label>Name<input name="name" maxlength="60" required placeholder="z. B. Mac Studio" /></label>
+                <div class="actions"><button type="submit" disabled="@(!Model.ApiEnabled)">Registrierungscode erzeugen</button></div>
+            </form>
+        </section>
+        break;
+
+    case "queue":
+        <section class="box">
+            <h2>Job-Warteschlange</h2>
+            <p class="muted">Die letzten @Math.Min(100, Model.Jobs.Count) von @Model.Jobs.Count Aufträgen.</p>
+            <div class="table-wrap"><table>
+                <thead><tr><th>Datei</th><th>Art</th><th>Status</th><th>Fortschritt</th><th>Versuch</th><th>Worker</th><th>Angelegt</th><th>Fehler</th><th>Aktion</th></tr></thead>
+                <tbody>
+                @foreach (var job in Model.Jobs.Take(100))
+                {
+                    var worker = Model.Workers.FirstOrDefault(w => w.WorkerId == job.AssignedWorkerId)?.Name ?? "–";
+                    <tr>
+                        <td>@System.IO.Path.GetFileName(job.SourceBlob)</td><td>@job.JobType</td><td>@job.State</td>
+                        <td>@if (job.IsActive) { <progress class="conversion" max="100" value="@job.Progress"></progress><span class="muted">@job.Progress % (vom Worker gemeldet)</span> } else { @(job.State == TranscodeJobState.Completed ? "100 %" : "–") }</td>
+                        <td>@job.Attempt</td><td>@worker</td><td>@Ago(job.CreatedUtc)</td><td>@(job.LastError.Length > 0 ? job.LastError : "–")</td>
+                        <td>
+                            @if (job.State is TranscodeJobState.Queued or TranscodeJobState.Assigned or TranscodeJobState.Running)
+                            { <form method="post" asp-page-handler="Cancel" class="inline"><input type="hidden" name="id" value="@job.JobId" /><button type="submit">Abbrechen</button></form> }
+                            @if (job.State is TranscodeJobState.Failed or TranscodeJobState.Cancelled)
+                            { <form method="post" asp-page-handler="Retry" class="inline"><input type="hidden" name="id" value="@job.JobId" /><button type="submit">Erneut versuchen</button></form> }
+                            @if (job.State == TranscodeJobState.Completed && job.JobType == "hls")
+                            { <form method="post" asp-page-handler="Reprocess" class="inline"><input type="hidden" name="id" value="@job.JobId" /><button type="submit">Neu konvertieren</button></form> }
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </table></div>
+        </section>
+        break;
+
+    case "storage":
+        <section class="box">
+            <h2>Temp-Speicher und Zeiten</h2>
+            <form method="post" asp-page-handler="Storage">
+                <div class="field-row">
+                    <label>Cache-Größe je Worker (GB)<input type="number" name="cacheSizeGb" min="1" max="10000" value="@Model.Settings.CacheSizeGb" /></label>
+                    <label>Mindestens freier Speicher (GB)<input type="number" name="minFreeDiskGb" min="0" max="10000" value="@Model.Settings.MinFreeDiskGb" /></label>
+                    <label>Aufbewahrung im Cache (Stunden)<input type="number" name="retentionHours" min="1" max="720" value="@Model.Settings.RetentionHours" /></label>
+                </div>
+                <div class="field-row">
+                    <label>Zeitlimit je Auftrag (Minuten)<input type="number" name="jobTimeoutMinutes" min="5" max="1440" value="@Model.Settings.JobTimeoutMinutes" /></label>
+                    <label>Parallele Uploads<input type="number" name="uploadParallelism" min="1" max="16" value="@Model.Settings.UploadParallelism" /></label>
+                </div>
+                <div class="field-row">
+                    <label>Heartbeat (Sekunden)<input type="number" name="heartbeatSeconds" min="5" max="60" value="@Model.Settings.HeartbeatSeconds" /></label>
+                    <label>Abfrageintervall (Sekunden)<input type="number" name="pollIntervalSeconds" min="2" max="300" value="@Model.Settings.PollIntervalSeconds" /></label>
+                </div>
+                <p class="muted">Grenzen aus der Umgebung des Workers (<code>WORKER_CACHE_SIZE_GB</code>, <code>WORKER_UPLOAD_PARALLELISM</code>, <code>WORKER_MIN_FREE_DISK_GB</code>) haben Vorrang: sie können den Cache und die Uploads nur verkleinern, den freien Platz nur erhöhen. Das Zeitlimit des Portals begrenzt zusätzlich <code>Workers:JobTimeoutMinutes</code>.</p>
+                <div class="actions"><button type="submit" class="primary">Speichern</button></div>
+            </form>
+        </section>
+        break;
+
+    case "monitoring":
+        <section class="box">
+            <h2>Monitoring</h2>
+            <p class="muted">Nur gemessene Werte aus den vorhandenen Aufträgen und Worker-Meldungen. Fehlende Daten erscheinen als „–“.</p>
+            <div class="metric-row">
+                <div><strong>@Model.Stats.Queued</strong><br />wartend</div><div><strong>@Model.Stats.Active</strong><br />aktiv</div>
+                <div><strong>@Model.Stats.Completed</strong><br />abgeschlossen (@Model.Stats.CompletedLast24Hours in 24 h)</div><div><strong>@Model.Stats.Failed</strong><br />fehlgeschlagen</div>
+                <div><strong>@Model.Stats.WorkersOnline / @Model.Stats.WorkersTotal</strong><br />Worker online</div>
+                <div><strong>@Duration(Model.Stats.OldestQueuedAge)</strong><br />ältester wartender Auftrag</div>
+            </div>
+            <h3>Durchschnittliche Laufzeit abgeschlossener Aufträge</h3>
+            <ul>
+                @foreach (var (type, average) in Model.Stats.AverageRuntimeByType) { <li>@(type == "mp4" ? "Schnelle MP4 (WMV)" : "HLS-Stufen"): @Duration(average)</li> }
+                @if (Model.Stats.AverageRuntimeByType.Count == 0) { <li class="muted">–</li> }
+            </ul>
+        </section>
+        break;
+
+    case "diagnostics":
+        <section class="box">
+            <h2>Diagnose</h2>
+            <ul>@foreach (var hint in Model.Hints) { <li>@hint</li> }@if (Model.Hints.Count == 0) { <li>Worker-API ausgeschaltet.</li> }</ul>
+            <h3>Wirksame Konfiguration</h3>
+            <table><tbody>
+                <tr><th>Worker-API</th><td>@(Model.ApiEnabled ? "an" : "aus")</td></tr>
+                <tr><th>Betriebsart</th><td>@Model.Settings.Mode@(Model.Settings.Paused ? " (angehalten)" : "")</td></tr>
+                <tr><th>Profil</th><td>@Model.Effective.Name (Version @Model.Settings.Version)</td></tr>
+                <tr><th>Encoder-Wunsch</th><td>@Model.Settings.Encoder</td></tr>
+                <tr><th>Speicheridentität</th><td>@RetroVideoPortal.Infrastructure.Workers.WorkerStorage.Identity(Model.HttpContext.RequestServices.GetRequiredService<IConfiguration>())</td></tr>
+            </tbody></table>
+            <p class="muted">Es werden weder Schlüssel noch SAS-Adressen angezeigt.</p>
+        </section>
+        break;
+}

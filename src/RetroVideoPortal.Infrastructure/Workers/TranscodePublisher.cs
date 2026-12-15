@@ -12,7 +12,7 @@ namespace RetroVideoPortal.Infrastructure.Workers;
 public sealed record TranscodeCredentials(Uri SourceUrl, Uri OutputUrl, DateTimeOffset ExpiresUtc);
 
 /// <summary>Portalseite eines Auftrags: eng begrenzte SAS ausgeben, Ausgabe prüfen und erst dann veröffentlichen.</summary>
-public sealed class TranscodePublisher(TranscodeJobQueue queue, BlobVideoStorage blobs, IConfiguration config, ILogger<TranscodePublisher> logger)
+public sealed class TranscodePublisher(TranscodeJobQueue queue, BlobVideoStorage blobs, TranscodeSettingsService settings, ILogger<TranscodePublisher> logger)
 {
     private static string OutputContainer(TranscodeJob job) => HlsLayout.GenerationContainerFor(job.SourceBlob, job.OutputGeneration);
 
@@ -30,7 +30,7 @@ public sealed class TranscodePublisher(TranscodeJobQueue queue, BlobVideoStorage
         var metadata = new Dictionary<string, string> { [HlsLayout.SourceMetadata] = Convert.ToHexString(Encoding.UTF8.GetBytes(job.SourceBlob)) };
         foreach (var name in new[] { HlsLayout.ContainerFor(job.SourceBlob), OutputContainer(job) })
             await blobs.GetContainer(name).CreateIfNotExistsAsync(PublicAccessType.None, metadata, ct);
-        var expires = DateTimeOffset.UtcNow.AddMinutes(Math.Clamp(config.GetValue("Workers:JobTimeoutMinutes", 180), 5, 1440) + 15);
+        var expires = DateTimeOffset.UtcNow.AddMinutes(settings.EffectiveJobTimeoutMinutes() + 15);
         var (source, output) = await blobs.CreateTranscodeSasAsync(job.SourceBlob, OutputContainer(job), expires, forBrowserHost: false, ct);
         return new(source, output, expires);
     }
@@ -41,6 +41,10 @@ public sealed class TranscodePublisher(TranscodeJobQueue queue, BlobVideoStorage
         try { await WriteAsync(job.SourceBlob, HlsLayout.StatusBlob, $"{job.Stage} {job.Progress}", ct); }
         catch (RequestFailedException e) { logger.LogWarning("Transcode.StatusNotWritten Status {Status}", e.Status); }
     }
+
+    /// <summary>Entfernt die Fehlermarke, damit ein erneuter Versuch nicht sofort wieder als fehlgeschlagen gilt.</summary>
+    public Task ClearFailedAsync(string sourceBlob, CancellationToken ct) =>
+        blobs.GetContainer(HlsLayout.ContainerFor(sourceBlob)).GetBlobClient(HlsLayout.FailedMarker).DeleteIfExistsAsync(cancellationToken: ct);
 
     public Task MarkFailedAsync(string sourceBlob, CancellationToken ct) => WriteAsync(sourceBlob, HlsLayout.FailedMarker, "JobFailed", ct);
 
@@ -60,7 +64,7 @@ public sealed class TranscodePublisher(TranscodeJobQueue queue, BlobVideoStorage
                 await CopyThumbnailAsync(job, output, found, ct);
                 await WriteAsync(job.SourceBlob, HlsLayout.PlayablePointer, name, ct);
                 // Danach folgen die Qualitätsstufen.
-                await queue.EnqueueAsync(job.VideoVersionId, job.OwnerId, job.SourceBlob, job.SourceETag, job.StorageIdentity, ct, job.ConfigurationSnapshot, "hls");
+                await queue.EnqueueAsync(job.VideoVersionId, job.OwnerId, job.SourceBlob, job.SourceETag, job.StorageIdentity, ct, job.ConfigurationSnapshot, "hls", job.ConfigurationVersion);
             }
             else
             {

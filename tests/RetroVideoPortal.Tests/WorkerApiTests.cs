@@ -28,11 +28,13 @@ public sealed class WorkerApiTests
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Configuration["Workers:Mode"] = mode;
+        builder.Configuration["DataDirectory"] = Directory.CreateTempSubdirectory("api-test-").FullName;
         builder.Services.AddRateLimiter(o => o.AddPolicy("general-api", _ => RateLimitPartition.GetNoLimiter("test")));
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddSingleton<IDocumentStore<TranscodeJob>, MemoryDocumentStore<TranscodeJob>>();
         builder.Services.AddSingleton<IDocumentStore<WorkerRecord>, MemoryDocumentStore<WorkerRecord>>();
         builder.Services.AddSingleton<WorkerRegistry>();
+        builder.Services.AddSingleton<TranscodeSettingsService>();
         builder.Services.AddSingleton<TranscodeJobQueue>();
         var app = builder.Build();
         app.UseRateLimiter();
@@ -95,6 +97,26 @@ public sealed class WorkerApiTests
         await SignInAsync(host, isLocal);
         await host.Queue.EnqueueAsync("video", "owner", "blob", "etag", "local");
         Assert.Equal(expected, (await ClaimAsync(host)).StatusCode);
+    }
+
+    [Fact]
+    public async Task PausedQueueHandsOutNothingAndConfigurationIsServed()
+    {
+        await using var host = await StartAsync("Local");
+        await SignInAsync(host, isLocal: true);
+        await host.Queue.EnqueueAsync("video", "owner", "blob", "etag", "local");
+        var settings = host.App.Services.GetRequiredService<TranscodeSettingsService>();
+        Assert.Empty(settings.Save(s => s with { Paused = true, UploadParallelism = 2 }));
+        Assert.Equal(HttpStatusCode.NoContent, (await ClaimAsync(host)).StatusCode);
+
+        var configuration = await host.Http.GetFromJsonAsync<JsonElement>("/api/workers/v1/configuration");
+        Assert.True(configuration.GetProperty("paused").GetBoolean());
+        Assert.Equal(2, configuration.GetProperty("uploadParallelism").GetInt32());
+        Assert.False(configuration.TryGetProperty("secretHash", out _));
+
+        // Ohne Neustart wieder freigegeben.
+        Assert.Empty(settings.Save(s => s with { Paused = false }));
+        Assert.Equal(HttpStatusCode.OK, (await ClaimAsync(host)).StatusCode);
     }
 
     [Fact]

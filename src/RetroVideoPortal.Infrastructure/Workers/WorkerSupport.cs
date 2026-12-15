@@ -35,6 +35,9 @@ public sealed record MediaProbe(int Width, int Height, double DurationSeconds, b
 /// </summary>
 public sealed class SourceCache(string directory, long maxBytes, TimeSpan maxAge)
 {
+    public long MaxBytes { get; set; } = maxBytes;
+    public TimeSpan MaxAge { get; set; } = maxAge;
+
     private readonly Dictionary<string, SemaphoreSlim> _locks = [];
     private readonly Dictionary<string, int> _inUse = [];
     private readonly object _gate = new();
@@ -89,11 +92,11 @@ public sealed class SourceCache(string directory, long maxBytes, TimeSpan maxAge
         {
             var files = new DirectoryInfo(directory).EnumerateFiles().Where(x => !x.Name.EndsWith(".part", StringComparison.Ordinal)).OrderBy(x => x.LastWriteTimeUtc).ToList();
             bool Busy(FileInfo file) => _inUse.GetValueOrDefault(Path.GetFileNameWithoutExtension(file.Name)) > 0;
-            foreach (var file in files.Where(x => !Busy(x) && DateTime.UtcNow - x.LastWriteTimeUtc > maxAge).ToList()) { file.Delete(); files.Remove(file); }
+            foreach (var file in files.Where(x => !Busy(x) && DateTime.UtcNow - x.LastWriteTimeUtc > MaxAge).ToList()) { file.Delete(); files.Remove(file); }
             var total = files.Sum(x => x.Length);
             foreach (var file in files.Where(x => !Busy(x)))
             {
-                if (total <= maxBytes) break;
+                if (total <= MaxBytes) break;
                 total -= file.Length;
                 file.Delete();
             }

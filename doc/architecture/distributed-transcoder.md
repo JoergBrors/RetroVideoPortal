@@ -69,6 +69,22 @@ Nicht umgesetzt oder nicht geprüft:
 - Optionales sicheres Remux, HEVC und AV1 (Experimentalstatus nicht begonnen), 2160p-Stufe.
 - Profile Fast/Balanced/Quality kommen mit P5; bis dahin gilt `Legacy`.
 
+## P5: Adminoberfläche
+
+Seite `/Admin/Transcoding` (Ordnerregel „Administrator“, Antiforgery der Razor Pages). Die Einstellungen liegen nicht in `admin-settings.json`,
+weil deren Speichern einen Neustart auslöst; `transcode-settings.json` wird zur Laufzeit neu gelesen (Prüfung höchstens alle 2 s).
+Eine unlesbare oder ungültige Datei fällt auf die Standardwerte zurück, damit die Konvertierung nie blockiert.
+
+Rangfolge: Deployment-Grenzen (Umgebung/Konfiguration) vor globaler Einstellung vor Standardwerten; das Auftragsprofil ist eine Momentaufnahme.
+Ein Worker-spezifischer Wert (zwischen global und Auftrag) ist nicht umgesetzt.
+
+Geprüft: Regeln, Speichern, Neuladen, Statistik, Diagnose, Abbrechen/Wiederholen/Neu konvertieren, API (angehalten, Konfiguration) in Tests.
+Im Docker-Stack: Profil „Fast“ (nur 720 und 360), Anhalten und Freigeben, Betriebsart „Nur extern“ ohne Neustart.
+Nicht geprüft: Die Seite selbst im Browser (die Admin-Einrichtung braucht ein interaktives Terminal), daher sind Darstellung und Formulare nur kompiliert.
+
+Nicht umgesetzt: Auswahl der Scheduling-Strategien (LocalOnly, Balanced, HardwareFirst, Fastest, Manual) und Worker-spezifische Einstellungen (P6),
+Anzeige von Worker, Encoder, Geschwindigkeit und ETA in der Videobibliothek (P7).
+
 ## Entscheidungen
 
 - Jobs und Worker liegen als JSON-Dokument mit ETag in Azure Table Storage; keine zusätzliche Infrastruktur.

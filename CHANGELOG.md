@@ -1,5 +1,15 @@
 # Changelog
 
+## Unveröffentlicht — Verteilter Transcoder, Paket P5 (Adminoberfläche)
+
+- Neue Seite „Videokonvertierung“ (nur Administratoren) mit den Bereichen Allgemein, Performance-Profile, Qualitätsstufen, Hardware, Worker, Job-Warteschlange, Temp-Speicher, Monitoring und Diagnose.
+- Einstellungen liegen in `transcode-settings.json` im Datenverzeichnis und gelten ohne Neustart: Betriebsart (Lokal/Hybrid/Nur extern), Anhalten der Warteschlange, Profile Fast/Balanced/Quality/Legacy/Custom, eigene Stufen mit Bitraten, Encoder, Zeitlimit, Uploads, Cache, Mindestplatz, Heartbeat und Abfrageintervall. Standard bleibt das bisherige Profil „Legacy“.
+- Jeder Auftrag trägt eine Momentaufnahme des Profils und die Einstellungsversion; spätere Änderungen wirken nur auf neue Aufträge.
+- Worker lesen die globalen Werte über `/configuration`; Grenzen aus ihrer Umgebung haben Vorrang.
+- Worker: Registrierungscode erzeugen (einmalig sichtbar), aktivieren/deaktivieren, auslaufen lassen, widerrufen.
+- Warteschlange: abbrechen, erneut versuchen, neu konvertieren (neuer Auftrag mit eigener Ausgabe-Generation).
+- Monitoring und Diagnose zeigen nur gemessene Werte und konkrete Hinweise; es gibt keine freien FFmpeg- oder Shell-Eingaben.
+
 ## Unveröffentlicht — Verteilter Transcoder, Paket P4 (Kodierung)
 
 - Alle Qualitätsstufen entstehen in einem FFmpeg-Prozess (Quelle einmal dekodiert, `split`/`scale`, `var_stream_map`, Master-Playlist von FFmpeg). Fällt das aus, folgt automatisch Stufe für Stufe, bei Hardware-Encodern zuletzt die CPU. Umschaltbar mit `WORKER_HLS_MODE=sequential`.

@@ -21,19 +21,32 @@ public sealed class ApiWorker(Uri portal, string identityDirectory, string boots
 
     private readonly HttpClient _http = new() { BaseAddress = portal, Timeout = TimeSpan.FromMinutes(2) };
     private readonly string _identityFile = Path.Combine(identityDirectory, "worker.json");
-    private readonly TimeSpan _poll = Seconds("WORKER_POLL_INTERVAL_SECONDS", 10, 2, 300);
-    private readonly TimeSpan _heartbeat = Seconds("WORKER_HEARTBEAT_SECONDS", 15, 5, 60);
-    private readonly TimeSpan _timeout = TimeSpan.FromMinutes(int.TryParse(Environment.GetEnvironmentVariable("Hls__TimeoutMinutes"), out var m) ? Math.Max(5, m) : 180);
+    // Globale Werte vom Portal ersetzen die Startwerte; Grenzen aus der Umgebung des Workers behalten Vorrang.
+    private volatile Settings _global = new();
+    private sealed record Settings(int HeartbeatSeconds = 0, int PollIntervalSeconds = 0, string Encoder = "auto", int UploadParallelism = 16,
+        int CacheSizeGb = 10_000, int MinFreeDiskGb = 0, int RetentionHours = 720, int JobTimeoutMinutes = 1440);
+    private readonly TimeSpan _pollStart = Seconds("WORKER_POLL_INTERVAL_SECONDS", 10, 2, 300);
+    private readonly TimeSpan _heartbeatStart = Seconds("WORKER_HEARTBEAT_SECONDS", 15, 5, 60);
+    private TimeSpan _poll => _global.PollIntervalSeconds > 0 ? TimeSpan.FromSeconds(_global.PollIntervalSeconds) : _pollStart;
+    private TimeSpan _heartbeat => _global.HeartbeatSeconds > 0 ? TimeSpan.FromSeconds(_global.HeartbeatSeconds) : _heartbeatStart;
+    private readonly int _timeoutLimitMinutes = int.TryParse(Environment.GetEnvironmentVariable("Hls__TimeoutMinutes"), out var m) ? Math.Max(5, m) : 180;
+    private TimeSpan _timeout => TimeSpan.FromMinutes(Math.Min(_timeoutLimitMinutes, _global.JobTimeoutMinutes));
     private static int Number(string name, int fallback, int min, int max) =>
         int.TryParse(Environment.GetEnvironmentVariable(name), out var value) ? Math.Clamp(value, min, max) : fallback;
 
     private readonly string _name = Environment.GetEnvironmentVariable("WORKER_NAME") is { Length: > 0 } name ? name : Environment.MachineName;
     private readonly int _maxJobs = Number("WORKER_MAX_JOBS", 1, 1, 8);
-    private readonly int _uploads = Number("WORKER_UPLOAD_PARALLELISM", 4, 1, 16);
-    private readonly long _minFreeBytes = Number("WORKER_MIN_FREE_DISK_GB", 5, 0, 10_000) * 1024L * 1024 * 1024;
+    private readonly int _uploadsLimit = Number("WORKER_UPLOAD_PARALLELISM", 4, 1, 16);
+    private int _uploads => Math.Min(_uploadsLimit, _global.UploadParallelism);
+    private readonly int _minFreeGbLimit = Number("WORKER_MIN_FREE_DISK_GB", 5, 0, 10_000);
+    private long _minFreeBytes => Math.Max(_minFreeGbLimit, _global.MinFreeDiskGb) * 1024L * 1024 * 1024;
+    private readonly int _cacheGbLimit = Number("WORKER_CACHE_SIZE_GB", 20, 1, 10_000);
+    private readonly int _retentionLimit = Number("WORKER_CACHE_RETENTION_HOURS", 24, 1, 720);
     private readonly SourceCache _cache = new(Path.Combine(workDirectory, "cache"), Number("WORKER_CACHE_SIZE_GB", 20, 1, 10_000) * 1024L * 1024 * 1024,
         TimeSpan.FromHours(Number("WORKER_CACHE_RETENTION_HOURS", 24, 1, 720)));
-    private readonly string _requestedEncoder = Environment.GetEnvironmentVariable("WORKER_ENCODER") ?? "auto";
+    private readonly string _encoderLimit = Environment.GetEnvironmentVariable("WORKER_ENCODER") ?? "auto";
+    // Ein fest gesetzter Encoder des Workers gilt vor dem globalen Wunsch.
+    private string _requestedEncoder => _encoderLimit != "auto" ? _encoderLimit : _global.Encoder;
     private readonly bool _multiRendition = !string.Equals(Environment.GetEnvironmentVariable("WORKER_HLS_MODE"), "sequential", StringComparison.OrdinalIgnoreCase);
     private readonly string _vaapiDevice = Environment.GetEnvironmentVariable("WORKER_VAAPI_DEVICE") ?? "/dev/dri/renderD128";
     private List<string> _working = [Encoders.Cpu];
@@ -66,11 +79,26 @@ public sealed class ApiWorker(Uri portal, string identityDirectory, string boots
             {
                 using var response = await SendAsync("heartbeat", new { platform = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, version = "1", encoders = string.Join(',', _working), name = _name }, ct);
                 // Für den Container-Healthcheck.
-                if (response?.IsSuccessStatusCode == true) await File.WriteAllTextAsync(Path.Combine(workDirectory, "heartbeat"), "", ct);
+                if (response?.IsSuccessStatusCode == true)
+                {
+                    await File.WriteAllTextAsync(Path.Combine(workDirectory, "heartbeat"), "", ct);
+                    await RefreshConfigurationAsync(ct);
+                }
             }
             catch (Exception e) when (!ct.IsCancellationRequested) { Console.Error.WriteLine($"Worker.HeartbeatFailed {e.GetType().Name}"); }
             await Task.Delay(_heartbeat, ct);
         }
+    }
+
+    private async Task RefreshConfigurationAsync(CancellationToken ct)
+    {
+        using var response = await SendAsync("configuration", null, ct);
+        if (response is not { IsSuccessStatusCode: true }) return;
+        var configuration = await response.Content.ReadFromJsonAsync<Settings>(new JsonSerializerOptions(JsonSerializerDefaults.Web), ct);
+        if (configuration is null) return;
+        _global = configuration;
+        _cache.MaxBytes = Math.Min(_cacheGbLimit, configuration.CacheSizeGb) * 1024L * 1024 * 1024;
+        _cache.MaxAge = TimeSpan.FromHours(Math.Min(_retentionLimit, configuration.RetentionHours));
     }
 
     private async Task ClaimLoopAsync(string[] jobTypes, CancellationToken ct)

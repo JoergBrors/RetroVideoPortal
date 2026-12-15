@@ -7,7 +7,7 @@ namespace RetroVideoPortal.Infrastructure.Storage;
 
 public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store, IConfiguration config,
     ILogger<UploadCoordinator> logger, IOptions<UploadRuntimeSettings> runtimeOptions,
-    TranscodeJobQueue? transcodeJobs = null)
+    TranscodeJobQueue? transcodeJobs = null, TranscodeSettingsService? transcodeSettings = null)
 {
     private readonly UploadRuntimeSettings _runtime = runtimeOptions.Value;
     private readonly long _ownerQuota = config.GetValue<long>("Uploads:MaxBytesPerUser", 10L * 1024 * 1024 * 1024);
@@ -233,8 +233,9 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
         if (transcodeJobs is null || !config.GetValue("Workers:ApiEnabled", false)) return;
         try
         {
+            var (snapshot, version) = transcodeSettings?.Snapshot() ?? (System.Text.Json.JsonSerializer.Serialize(HlsProfile.Legacy), 0);
             await transcodeJobs.EnqueueAsync(video.Id, video.OwnerId, blobName, etag, WorkerStorage.Identity(config),
-                CancellationToken.None, System.Text.Json.JsonSerializer.Serialize(HlsProfile.Legacy));
+                CancellationToken.None, snapshot, configurationVersion: version);
         }
         catch (Exception exception)
         {

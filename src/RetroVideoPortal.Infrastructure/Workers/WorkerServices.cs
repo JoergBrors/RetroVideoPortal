@@ -75,6 +75,12 @@ public sealed class WorkerRegistry(IDocumentStore<WorkerRecord> store, TimeProvi
         return worker is { Revoked: false, Enabled: true } && Matches(worker.SecretHash, secret) ? worker : null;
     }
 
+    public async Task<IReadOnlyList<WorkerRecord>> ListAsync(CancellationToken ct = default) =>
+        (await store.ListAsync(ct)).Select(x => x.Value).OrderBy(x => x.Name).ThenBy(x => x.CreatedUtc).ToList();
+
+    public Task<bool> SetEnabledAsync(string workerId, bool enabled, CancellationToken ct = default) => ChangeAsync(workerId, x => x with { Enabled = enabled }, ct);
+    public Task<bool> SetDrainingAsync(string workerId, bool draining, CancellationToken ct = default) => ChangeAsync(workerId, x => x with { Draining = draining }, ct);
+
     public Task<bool> RevokeAsync(string workerId, CancellationToken ct = default) =>
         ChangeAsync(workerId, x => x with { Revoked = true, SecretHash = "", RegistrationCodeHash = "" }, ct);
 
@@ -104,15 +110,15 @@ public sealed class TranscodeJobQueue(IDocumentStore<TranscodeJob> store, TimePr
 
     /// <summary>Je Quellversion (Blob und ETag) und Jobart entsteht höchstens ein Job.</summary>
     public async Task<TranscodeJob> EnqueueAsync(string videoVersionId, string ownerId, string sourceBlob, string sourceETag,
-        string storageIdentity, CancellationToken ct = default, string configurationSnapshot = "", string? jobType = null)
+        string storageIdentity, CancellationToken ct = default, string configurationSnapshot = "", string? jobType = null, int configurationVersion = 0, string reprocess = "")
     {
         jobType ??= MediaFormats.IsWmv(sourceBlob) ? "mp4" : "hls";
         sourceETag = sourceETag.Trim('"');
-        var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{storageIdentity}\n{sourceBlob}\n{sourceETag}\n{jobType}")))[..32].ToLowerInvariant();
+        var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{storageIdentity}\n{sourceBlob}\n{sourceETag}\n{jobType}\n{reprocess}")))[..32].ToLowerInvariant();
         if (await store.GetAsync(id, ct) is { } existing) return existing.Value;
         // Die schnelle MP4 geht vor: sie macht den Film erst abspielbar.
         var job = new TranscodeJob(id, videoVersionId, ownerId, sourceBlob, sourceETag, storageIdentity, time.GetUtcNow(),
-            Priority: jobType == "mp4" ? 1 : 0, ConfigurationSnapshot: configurationSnapshot, JobType: jobType);
+            Priority: jobType == "mp4" ? 1 : 0, ConfigurationSnapshot: configurationSnapshot, JobType: jobType, ConfigurationVersion: configurationVersion);
         await store.AddAsync(id, job, ct);
         return job;
     }
@@ -131,6 +137,12 @@ public sealed class TranscodeJobQueue(IDocumentStore<TranscodeJob> store, TimePr
         }
         return null;
     }
+
+    public async Task<IReadOnlyList<TranscodeJob>> ListAsync(CancellationToken ct = default) =>
+        (await store.ListAsync(ct)).Select(x => x.Value).OrderByDescending(x => x.CreatedUtc).ToList();
+
+    public Task<TranscodeJob?> CancelAsync(string jobId, CancellationToken ct = default) => ApplyAsync(jobId, job => TranscodeJobTransitions.Cancel(job, time.GetUtcNow()), ct);
+    public Task<TranscodeJob?> RetryAsync(string jobId, CancellationToken ct = default) => ApplyAsync(jobId, TranscodeJobTransitions.Retry, ct);
 
     /// <summary>Liefert den Job nur dem Worker, der ihn mit gültiger Lease hält.</summary>
     public async Task<TranscodeJob?> GetHeldAsync(string jobId, string workerId, long token, CancellationToken ct = default) =>

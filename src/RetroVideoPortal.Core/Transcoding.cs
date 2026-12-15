@@ -39,6 +39,16 @@ public static class TranscodeJobTransitions
     public static bool Holds(TranscodeJob job, string workerId, long fencingToken, DateTimeOffset now) =>
         job.IsActive && job.AssignedWorkerId == workerId && job.FencingToken == fencingToken && job.LeaseExpiresUtc > now;
 
+    /// <summary>Abbruch durch einen Administrator. Der Worker erfährt es beim nächsten Fortschrittsaufruf (409).</summary>
+    public static TranscodeJob? Cancel(TranscodeJob job, DateTimeOffset now) =>
+        job.State is TranscodeJobState.Completed or TranscodeJobState.Cancelled ? null
+        : job with { State = TranscodeJobState.Cancelled, AssignedWorkerId = "", LeaseExpiresUtc = null, CompletedUtc = now, LastError = "Cancelled" };
+
+    /// <summary>Gescheiterte oder abgebrochene Aufträge starten von vorn; der Fencing Token läuft weiter.</summary>
+    public static TranscodeJob? Retry(TranscodeJob job) =>
+        job.State is not (TranscodeJobState.Failed or TranscodeJobState.Cancelled) ? null
+        : job with { State = TranscodeJobState.Queued, Attempt = 0, Progress = 0, Stage = "", CompletedUtc = null, LastError = "" };
+
     public static TranscodeJob? Start(TranscodeJob job, string workerId, long token, DateTimeOffset now, TimeSpan lease) =>
         !Holds(job, workerId, token, now) ? null : job with { State = TranscodeJobState.Running, LeaseExpiresUtc = now + lease };
 

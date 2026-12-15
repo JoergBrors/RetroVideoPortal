@@ -12,7 +12,7 @@ namespace RetroVideoPortal.Web;
 /// der HLS-Container gelöschter Videos.
 /// </summary>
 public sealed class TranscodeMaintenanceService(WorkerRegistry registry, TranscodeJobQueue queue, TranscodePublisher publisher,
-    BlobVideoStorage blobs, BlobServiceClient service, IConfiguration config, ILogger<TranscodeMaintenanceService> logger) : BackgroundService
+    BlobVideoStorage blobs, TranscodeSettingsService settings, BlobServiceClient service, IConfiguration config, ILogger<TranscodeMaintenanceService> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -63,7 +63,8 @@ public sealed class TranscodeMaintenanceService(WorkerRegistry registry, Transco
             var type = wmv && !await blobs.GetContainer(await blobs.ResolveHlsContainerAsync(blob.Name, HlsLayout.PlayablePointer, ct))
                 .GetBlobClient(MediaFormats.PlayableCopy).ExistsAsync(ct) ? "mp4" : "hls";
             var etag = (await source.GetBlobClient(blob.Name).GetPropertiesAsync(cancellationToken: ct)).Value.ETag.ToString();
-            var job = await queue.EnqueueAsync("", "", blob.Name, etag, identity, ct, JsonSerializer.Serialize(HlsProfile.Legacy), type);
+            var (snapshot, version) = settings.Snapshot();
+            var job = await queue.EnqueueAsync("", "", blob.Name, etag, identity, ct, snapshot, type, version);
             if (job.State == TranscodeJobState.Failed)
             {
                 await blobs.GetContainer(name).CreateIfNotExistsAsync(PublicAccessType.None,
