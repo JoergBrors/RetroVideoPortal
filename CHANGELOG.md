@@ -1,5 +1,10 @@
 # Changelog
 
+## Unveröffentlicht — Verteilter Transcoder, Paket P8 (Abschluss)
+
+- Neu: `doc/worker.md` (Installation, Voraussetzungen, Register/Run/Benchmark, Skripte, Schlüsselspeicher, bekannte Grenzen), Abschnitte P6–P8 in der Architekturdoku, ADR-020 bis ADR-028, README-Verweise.
+- Keine Veröffentlichung, kein Azure-Deployment, kein Zusammenführen nach `main`.
+
 ## Unveröffentlicht — Verteilter Transcoder, Paket P7 (Statusanzeige und Empfehlungen)
 
 - Der Worker meldet zusätzlich Phase (Downloading, Analyzing, CreatingPlayableMp4, EncodingHls, UploadingSegments, Validating) und einen kurzen Detailtext (Encoder, hochgeladene Segmente). Der Server entfernt Steuerzeichen und kürzt auf 40/200 Zeichen.

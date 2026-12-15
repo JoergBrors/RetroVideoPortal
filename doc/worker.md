@@ -1,0 +1,75 @@
+# Transcoder-Worker (`rvp-worker`)
+
+Der Worker wandelt hochgeladene Videos in eine abspielbare MP4 und in adaptives HLS um. Er läuft entweder als Standard-Container im Docker-Stack
+(automatisch) oder zusätzlich auf einem eigenen Rechner (macOS, Windows, Linux). Beide sprechen dieselbe Worker-API des Portals.
+
+## Standard: Docker
+
+`docker compose up -d --build` startet den Worker mit CPU-Kodierung (libx264). Er registriert sich selbst über eine Bootstrap-Datei im
+gemeinsamen Volume `worker-bootstrap` (einmaliger Code, nur lesend eingebunden). Seine Identität liegt im eigenen Volume `worker-identity`,
+sein Arbeitsverzeichnis und Quell-Cache im Volume `worker-work`. Er hat keinen Zugriff auf `portal.db`, DataProtection-Schlüssel oder
+Azure-Administrationszugänge, läuft ohne Root, ohne Docker-Socket, ohne offene Ports und mit `cap_drop: ALL`.
+
+| Variable | Bedeutung |
+| --- | --- |
+| `HLS_CPUS`, `HLS_MEMORY` | Ressourcengrenzen des Containers |
+| `WORKER_NAME` | Anzeigename im Portal |
+| `WORKER_MAX_JOBS` | gleichzeitige Aufträge |
+| `WORKER_CACHE_SIZE_GB`, `WORKER_MIN_FREE_DISK_GB` | Cachegröße und Mindestplatz; darunter nimmt der Worker keine Aufträge an |
+| `WORKER_HEARTBEAT_SECONDS`, `WORKER_POLL_INTERVAL_SECONDS` | Takt von Heartbeat und Auftragsabfrage |
+| `WORKERS_MODE` | `Local` (Standard), `Hybrid`, `RemoteOnly` – zur Laufzeit auch in der Adminseite änderbar |
+| `WORKERS_TRANSFER_ENDPOINT` | Storage-Adresse, die **externe** Worker erreichen (siehe unten) |
+
+Zurück zum alten Verhalten: `docker compose -f docker-compose.yml -f docker-compose.legacy-transcoder.yml up -d --build`.
+
+## Zusätzlicher externer Worker
+
+### Voraussetzungen
+
+- Das Portal muss per **HTTPS** erreichbar sein (http nur für `localhost` mit `--allow-insecure-localhost`).
+- `ffmpeg` und `ffprobe` (Version 6 oder neuer empfohlen) im Pfad oder per `--ffmpeg`/`--ffprobe`. **Das Programm installiert nichts selbst.**
+- Bei lokalem Storage (Azurite) muss `WORKERS_TRANSFER_ENDPOINT` auf eine vom Worker erreichbare Adresse zeigen. Docker-interne Namen und
+  `localhost` werden nie an externe Worker gegeben; ohne erreichbare Adresse bekommt ein externer Worker keinen Auftrag.
+- Plattformen (self-contained, kein .NET nötig): `linux-x64`, `linux-arm64`, `osx-arm64`, `osx-x64`, `win-x64`, `win-arm64`.
+  Bauen: `scripts/worker/publish.ps1` oder `publish.sh` (Ergebnis unter `artifacts/worker/<RID>`).
+
+### Einrichtung
+
+1. Admin → *Videokonvertierung* → *Worker* → Worker anlegen. Der **einmalige Registrierungscode** wird nur dort einmal angezeigt.
+2. Auf dem Zielrechner: `rvp-worker register --portal https://… --worker-id <ID> --code <Code>`. Der Code wird atomar verbraucht; ein zweiter
+   Versuch scheitert. Der danach erzeugte Schlüssel liegt im Schlüsselspeicher des Systems (siehe unten).
+3. `rvp-worker doctor` prüft Verbindung, ffmpeg und Encoder; `rvp-worker run` startet den Worker.
+
+### Befehle
+
+`register`, `run`, `doctor`, `benchmark [--jobs 1,2,4] [--seconds 20] [--report]`, `status`, `version`, `unregister`.
+Der Benchmark nutzt ausschließlich synthetische Testdaten. Mit `--report` geht das Ergebnis an das Portal, das daraus nur Empfehlungen anzeigt.
+
+### Dienst-Skripte (`scripts/worker/`)
+
+| System | Skript | Mechanismus |
+| --- | --- | --- |
+| Windows | `windows/worker.ps1 install\|update\|start\|stop\|uninstall\|benchmark` | geplante Aufgabe des aktuellen Benutzers, eingeschränkte Rechte |
+| macOS | `macos/worker.sh …` | launchd-Benutzer-Agent |
+| Linux | `linux/worker.sh …` | systemd `--user` mit Härtung |
+
+Alle laufen ohne Administrator-/Root-Rechte. Die Skripte wurden nur syntaktisch geprüft, nicht auf Zielsystemen installiert.
+
+### Schlüsselspeicher
+
+Windows: DPAPI (Benutzerbereich). macOS: Keychain. Linux: Secret Service (`secret-tool`), sonst Datei mit Modus 0600.
+Konfiguration unter `%LOCALAPPDATA%\rvp-worker`, `~/Library/Application Support/rvp-worker` bzw. `~/.config/rvp-worker` (überschreibbar mit `RVP_WORKER_HOME`).
+Schlüssel stehen weder in Logs noch in Git; das Portal speichert nur den SHA-256-Hash.
+
+## Encoder
+
+`libx264` (CPU) ist immer verfügbar. Hardware-Encoder (`nvenc`, `qsv`, `vaapi`, `amf`, `videotoolbox`) werden **nur verwendet, wenn eine echte Test-Kodierung
+auf dem Gerät gelingt**; sonst fällt der Worker auf CPU zurück. HEVC/AV1 sind nicht Teil der Standardprofile. Es werden keine Annahmen über
+Apple-Medien-Engines getroffen; was ein Mac tatsächlich leistet, zeigt nur `rvp-worker benchmark`.
+
+## Bekannte Grenzen
+
+- Nicht mit echter Hardware geprüft: NVENC, QSV, VAAPI, AMF, VideoToolbox (im Container scheiterten sie erwartungsgemäß und fielen auf CPU zurück).
+- Nicht geprüft: Azure Storage mit dem Worker, die Dienst-Skripte auf Zielsystemen, macOS-Keychain und libsecret.
+- Nicht umgesetzt: sicheres Remux ohne Neukodierung, HEVC/AV1 als Option, 2160p, worker-spezifische Einstellungsebene, Rückstau-Meldung beim Upload.
+- Reste abgebrochener Versuche (Ausgabe-Generationen) werden nur bei Löschung des Videos bereinigt.

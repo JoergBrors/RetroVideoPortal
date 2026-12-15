@@ -85,6 +85,25 @@ Nicht geprüft: Die Seite selbst im Browser (die Admin-Einrichtung braucht ein i
 Nicht umgesetzt: Auswahl der Scheduling-Strategien (LocalOnly, Balanced, HardwareFirst, Fastest, Manual) und Worker-spezifische Einstellungen (P6),
 Anzeige von Worker, Encoder, Geschwindigkeit und ETA in der Videobibliothek (P7).
 
+## P6: Externe Worker
+
+Scheduling-Strategien (`LocalOnly`, `RemoteOnly`, `Balanced`, `HardwareFirst`, `Fastest`, `Manual`): `Scheduling.MayClaim` entscheidet, wer einen wartenden Auftrag übernehmen darf;
+ein festgelegter Worker hat Vorrang, die Schonfrist für andere beträgt 60 s. Der Auftrag eines externen Workers auf lokalem Storage braucht `Workers:TransferEndpoint`,
+sonst wird er nicht vergeben (statt fünf Versuche zu verbrennen). CLI, Schlüsselspeicher und Skripte siehe [doc/worker.md](../worker.md).
+Gemessen (Einzelläufe, synthetisch): Registrierung, einmaliger Code, Auftrag über Übertragungsendpunkt, Abmelden; Benchmark 1,05 bzw. 1,19 Videosekunden je Sekunde bei 1 bzw. 2 parallelen Aufträgen (nicht verallgemeinerbar).
+
+## P7: Status und Empfehlungen
+
+Der Worker meldet Phase und Detail (`Downloading … Validating`). `TranscodeStatusView` ordnet Auftragszustand und Phase den Statusnamen zu
+(Queued, Assigned, Downloading, Analyzing, CreatingPlayableMp4, EncodingHls, UploadingSegments, Validating, Ready, RetryScheduled, Failed, Cancelled).
+Die Bibliothek zeigt Worker, Phase, Laufzeit, Versuch und eine als Schätzung gekennzeichnete Restzeit (Fortschritt ÷ gemessene Laufzeit, ab 5 % und 10 s).
+„Bereit“ bleibt allein vom veröffentlichten Dateistatus abhängig. Empfehlungen entstehen nur aus Benchmarks und Laufzeiten abgeschlossener Aufträge und ändern nichts.
+Offen: Die Anzeige wurde nicht gegen einen laufenden Stack geprüft; die Statusabfrage liest alle Aufträge (bei sehr vielen Aufträgen ein Optimierungsthema, nicht gemessen).
+
+## P8: Abschluss
+
+Dokumentation (`doc/worker.md`), ADR-020 bis ADR-028 und README. Es gibt keine Veröffentlichung, kein Azure-Deployment und kein Zusammenführen nach `main`.
+
 ## Entscheidungen
 
 - Jobs und Worker liegen als JSON-Dokument mit ETag in Azure Table Storage; keine zusätzliche Infrastruktur.
@@ -93,4 +112,4 @@ Anzeige von Worker, Encoder, Geschwindigkeit und ETA in der Videobibliothek (P7)
 
 ## Offen
 
-- Verwaltungsoberfläche zum Anlegen und Widerrufen von Workern (P5); bis dahin gibt es keinen Weg, produktiv Codes zu erzeugen.
+- Siehe „Bekannte Grenzen“ in [doc/worker.md](../worker.md).
