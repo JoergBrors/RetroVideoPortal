@@ -1,5 +1,12 @@
 # Changelog
 
+## Unveröffentlicht — Verteilter Transcoder, Paket P4 (Kodierung)
+
+- Alle Qualitätsstufen entstehen in einem FFmpeg-Prozess (Quelle einmal dekodiert, `split`/`scale`, `var_stream_map`, Master-Playlist von FFmpeg). Fällt das aus, folgt automatisch Stufe für Stufe, bei Hardware-Encodern zuletzt die CPU. Umschaltbar mit `WORKER_HLS_MODE=sequential`.
+- Hardware-Encoder (NVENC, VideoToolbox, QSV, VAAPI, AMF) werden beim Start mit einem echten Probelauf geprüft; nur bestandene werden genutzt, sonst `libx264`. Auswahl mit `WORKER_ENCODER` (`auto` oder ein bekannter Name; freie Eingaben werden nicht an FFmpeg weitergegeben).
+- Keine Hochskalierung; Hochformat und Quellen ohne Ton werden richtig behandelt.
+- Fertige Segmente werden schon während der Kodierung hochgeladen. Die Ablage bleibt unverändert (`master.m3u8`, `rXXX/index.m3u8`, `init.mp4`, `segNNNNN.m4s`).
+
 ## Unveröffentlicht — Verteilter Transcoder, Paket P3 (Grundlagen für Tempo)
 
 - Je Quellversion ein Download: Der Worker hält Quelldateien in einem Cache (Alters- und Größengrenze, nie in Benutzung befindliche Dateien entfernt); die zweite Stufe eines WMV-Films lädt nichts erneut.

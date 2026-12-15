@@ -158,14 +158,14 @@ async Task ConvertAsync(BlobClient input, BlobContainerClient source, BlobContai
         var file = Path.Combine(work.FullName, "source" + MediaFormats.Extension(input.Name));
         await input.DownloadToAsync(file, limit.Token);
         var output = work.CreateSubdirectory("out").FullName;
-        var rungs = await Conversion.BuildHlsAsync(file, output, await Conversion.ProbeAsync(file, limit.Token), HlsProfile.Legacy, Report(target, "hls"), null, limit.Token);
+        var rungs = await Conversion.BuildHlsAsync(file, output, await Conversion.ProbeAsync(file, limit.Token), HlsProfile.Legacy, new Conversion.HlsOptions(MultiRendition: false), Report(target, "hls"), limit.Token);
         // Master-Playlist zuletzt, erst dann gilt der Film als bereit.
         foreach (var path in Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories).OrderBy(x => x.EndsWith(HlsLayout.MasterPlaylist, StringComparison.Ordinal)))
         {
             var relative = Path.GetRelativePath(output, path).Replace('\\', '/');
             await target.GetBlobClient(relative).UploadAsync(path, new BlobUploadOptions { HttpHeaders = new BlobHttpHeaders { ContentType = Conversion.ContentType(relative) } }, limit.Token);
         }
-        Console.WriteLine($"Hls.Ready {name} Rungs {rungs} Seconds {Stopwatch.GetElapsedTime(started).TotalSeconds:F0}");
+        Console.WriteLine($"Hls.Ready {name} Rungs {rungs.Rungs} Seconds {Stopwatch.GetElapsedTime(started).TotalSeconds:F0}");
     }
     catch (Exception e) { await MarkFailedAsync(target, e); }
     finally { work.Delete(recursive: true); }

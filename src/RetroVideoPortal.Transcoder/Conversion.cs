@@ -29,40 +29,98 @@ public static class Conversion
         catch (InvalidDataException) { Console.Error.WriteLine("Thumbnail.Skipped"); }
     }
 
-    /// <summary>Schreibt Stufen und Master-Playlist nach <paramref name="output"/>; liefert die Anzahl der Stufen.</summary>
-    /// <param name="rungFinished">Wird nach jeder fertigen Stufe aufgerufen, damit sie schon während der nächsten hochgeladen werden kann.</param>
-    public static async Task<int> BuildHlsAsync(string source, string output, MediaProbe probe, HlsProfile profile, Action<int> progress,
-        Func<string, Task>? rungFinished, CancellationToken ct)
-    {
-        var (width, height) = (probe.Width, probe.Height);
-        var shortSide = Math.Min(width, height);
-        var rungs = profile.Renditions.Where(rung => rung.Height <= shortSide).OrderByDescending(rung => rung.Height).ToList();
-        if (rungs.Count == 0) rungs.Add(profile.Renditions.MinBy(rung => rung.Height)!);
-        var preset = profile.Preset is "ultrafast" or "superfast" or "veryfast" or "faster" or "fast" or "medium" ? profile.Preset : "veryfast";
-        var seconds = Math.Clamp(profile.SegmentSeconds, 2, 10);
+    public sealed record HlsOptions(string Encoder = Encoders.Cpu, bool MultiRendition = true, string VaapiDevice = "/dev/dri/renderD128");
+    public sealed record HlsResult(int Rungs, string Encoder, string Mode);
 
-        var duration = probe.DurationSeconds;
+    /// <summary>
+    /// Schreibt Stufen und Master-Playlist nach <paramref name="output"/>. Reihenfolge der Versuche: alle Stufen in einem Prozess,
+    /// dann Stufe für Stufe, bei Hardware-Encodern zuletzt ein Einzelprozess auf der CPU. Abbruch wird nie wiederholt.
+    /// </summary>
+    public static async Task<HlsResult> BuildHlsAsync(string source, string output, MediaProbe probe, HlsProfile profile, HlsOptions options,
+        Action<int> progress, CancellationToken ct)
+    {
+        var rungs = FfmpegArgs.SelectRungs(probe, profile);
+        if (rungs.Count == 0) throw new InvalidDataException("Das Profil enthält keine Qualitätsstufen.");
+        var attempts = new List<(string Encoder, bool Multi)>();
+        if (options.MultiRendition) attempts.Add((options.Encoder, true));
+        attempts.Add((options.Encoder, false));
+        if (options.Encoder != Encoders.Cpu && options.MultiRendition) attempts.Add((Encoders.Cpu, true));
+        else if (options.Encoder != Encoders.Cpu) attempts.Add((Encoders.Cpu, false));
+
+        Exception? last = null;
+        foreach (var (encoder, multi) in attempts)
+        {
+            try
+            {
+                if (multi) await EncodeMultiAsync(source, output, probe, rungs, profile, encoder, options.VaapiDevice, progress, ct);
+                else await EncodeSequentialAsync(source, output, probe, rungs, profile, encoder, options.VaapiDevice, progress, ct);
+                return new(rungs.Count, encoder, multi ? "single-process" : "sequential");
+            }
+            // Eine defekte Quelle scheitert in jedem Modus; nur Kodierfehler führen zum nächsten Versuch.
+            catch (InvalidDataException e)
+            {
+                last = e;
+                Console.Error.WriteLine($"Encoder.Fallback {encoder} {(multi ? "single-process" : "sequential")}: {e.Message}");
+                foreach (var entry in Directory.EnumerateFileSystemEntries(output)) { if (Directory.Exists(entry)) Directory.Delete(entry, true); else File.Delete(entry); }
+            }
+        }
+        throw last!;
+    }
+
+    private static async Task EncodeMultiAsync(string source, string output, MediaProbe probe, List<PlannedRung> rungs, HlsProfile profile,
+        string encoder, string vaapiDevice, Action<int> progress, CancellationToken ct)
+    {
+        foreach (var rung in rungs) Directory.CreateDirectory(Path.Combine(output, rung.Name));
+        await RunAsync("ffmpeg", FfmpegArgs.MultiRendition(source, probe, rungs, profile, encoder, vaapiDevice), ct, Percent(progress, probe.DurationSeconds, 0, 1), output);
+        // FFmpeg nummeriert die Init-Dateien (init_0.mp4, ...); die Ablage bleibt wie bisher bei init.mp4 je Stufe.
+        foreach (var rung in rungs)
+        {
+            var folder = Path.Combine(output, rung.Name);
+            // Bei nur einer Stufe heißt die Datei gleich init.mp4.
+            if (File.Exists(Path.Combine(folder, "init.mp4"))) continue;
+            var init = Directory.EnumerateFiles(folder, "init_*.mp4").SingleOrDefault() ?? throw new InvalidDataException("FFmpeg hat keine Init-Datei geschrieben.");
+            var playlist = Path.Combine(folder, "index.m3u8");
+            await File.WriteAllTextAsync(playlist, (await File.ReadAllTextAsync(playlist, ct)).Replace(Path.GetFileName(init), "init.mp4"), ct);
+            File.Move(init, Path.Combine(folder, "init.mp4"), overwrite: true);
+        }
+        if (!File.Exists(Path.Combine(output, HlsLayout.MasterPlaylist))) throw new InvalidDataException("FFmpeg hat keine Master-Playlist geschrieben.");
+    }
+
+    private static async Task EncodeSequentialAsync(string source, string output, MediaProbe probe, List<PlannedRung> rungs, HlsProfile profile,
+        string encoder, string vaapiDevice, Action<int> progress, CancellationToken ct)
+    {
         var master = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:7\n");
         for (var step = 0; step < rungs.Count; step++)
         {
-            var (size, kbit, audio) = rungs[step];
-            var folder = Directory.CreateDirectory(Path.Combine(output, "r" + size)).FullName;
-            // Die kürzere Seite wird skaliert (auch Hochformat); kleine Quellen werden nicht vergrößert.
-            var scaled = Math.Min(size, shortSide) / 2 * 2;
-            var scale = width >= height ? $"scale=-2:{scaled}" : $"scale={scaled}:-2";
-            await RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-i", source, "-map", "0:V:0", "-map", "0:a:0?",
-                "-vf", scale, "-c:v", "libx264", "-preset", preset, "-profile:v", "high", "-pix_fmt", "yuv420p",
-                "-b:v", $"{kbit}k", "-maxrate", $"{kbit * 11 / 10}k", "-bufsize", $"{kbit * 2}k",
-                "-force_key_frames", $"expr:gte(t,n_forced*{seconds})", "-sc_threshold", "0", "-c:a", "aac", "-b:a", $"{audio}k", "-ac", "2",
-                "-f", "hls", "-hls_time", $"{seconds}", "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4",
-                "-hls_fmp4_init_filename", "init.mp4", "-hls_segment_filename", Path.Combine(folder, "seg%05d.m4s"), Path.Combine(folder, "index.m3u8")],
-                ct, Percent(progress, duration, step, rungs.Count));
-            if (rungFinished is not null) await rungFinished(folder);
-            var factor = (double)scaled / shortSide;
-            master.Append($"#EXT-X-STREAM-INF:BANDWIDTH={(kbit * 11 / 10 + (probe.HasAudio ? audio : 0)) * 1000},RESOLUTION={(int)Math.Round(width * factor / 2) * 2}x{(int)Math.Round(height * factor / 2) * 2}\nr{size}/index.m3u8\n");
+            var rung = rungs[step];
+            var folder = Directory.CreateDirectory(Path.Combine(output, rung.Name)).FullName;
+            await RunAsync("ffmpeg", FfmpegArgs.SingleRendition(source, probe, rung, profile, encoder, vaapiDevice, folder), ct, Percent(progress, probe.DurationSeconds, step, rungs.Count));
+            var factor = (double)rung.ScaledShortSide / Math.Min(probe.Width, probe.Height);
+            var audio = probe.HasAudio ? rung.AudioKbps : 0;
+            master.Append($"#EXT-X-STREAM-INF:BANDWIDTH={(rung.VideoKbps * 11 / 10 + audio) * 1000},RESOLUTION={(int)Math.Round(probe.Width * factor / 2) * 2}x{(int)Math.Round(probe.Height * factor / 2) * 2}\n{rung.Name}/index.m3u8\n");
         }
         await File.WriteAllTextAsync(Path.Combine(output, HlsLayout.MasterPlaylist), master.ToString(), ct);
-        return rungs.Count;
+    }
+
+    /// <summary>
+    /// Welche Encoder wirklich funktionieren: in <c>ffmpeg -encoders</c> gelistet und ein Probelauf gelingt.
+    /// Die CPU gilt immer als verfügbar; Fehler eines Kandidaten werden nur gemeldet, nie weitergegeben.
+    /// </summary>
+    public static async Task<List<string>> DetectEncodersAsync(string vaapiDevice, CancellationToken ct)
+    {
+        var working = new List<string> { Encoders.Cpu };
+        IReadOnlySet<string> listed;
+        try { listed = Encoders.Listed(await RunAsync("ffmpeg", ["-hide_banner", "-encoders"], ct)); }
+        catch (InvalidDataException) { return working; }
+        foreach (var candidate in Encoders.HardwarePreference.Where(listed.Contains))
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(30));
+            try { await RunAsync("ffmpeg", FfmpegArgs.TestEncode(candidate, vaapiDevice), limit.Token); working.Add(candidate); Console.WriteLine($"Encoder.Available {candidate}"); }
+            catch (InvalidDataException e) { Console.WriteLine($"Encoder.Unavailable {candidate}: {e.Message}"); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { Console.WriteLine($"Encoder.Unavailable {candidate}: Timeout"); }
+        }
+        return working;
     }
 
     public static string ContentType(string name) => Path.GetExtension(name) switch
@@ -76,10 +134,11 @@ public static class Conversion
     private static Action<double> Percent(Action<int> progress, double duration, int step, int steps) =>
         done => progress((int)((step + (duration > 0 ? Math.Clamp(done / duration, 0, 1) : 0)) * 100 / steps));
 
-    private static async Task<string> RunAsync(string program, string[] arguments, CancellationToken ct, Action<double>? progress = null)
+    private static async Task<string> RunAsync(string program, string[] arguments, CancellationToken ct, Action<double>? progress = null, string? workingDirectory = null)
     {
         if (progress is not null) arguments = ["-progress", "pipe:1", "-nostats", .. arguments];
         var info = new ProcessStartInfo(program) { RedirectStandardOutput = true, RedirectStandardError = true };
+        if (workingDirectory is not null) info.WorkingDirectory = workingDirectory;
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         using var process = Process.Start(info)!;
         var output = progress is null ? process.StandardOutput.ReadToEndAsync(ct) : ReadProgressAsync(process.StandardOutput, progress, ct);

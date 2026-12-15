@@ -54,6 +54,21 @@ nur als `Cached True`, nicht in Sekunden. Ein Vorher-Nachher-Vergleich mit echte
 
 Offen: Upload-Rückstau gegenüber der Kodierung wird noch nicht gemeldet; Mehrstufen-Kodierung in einem Prozess folgt in P4.
 
+## P4: Kodierung
+
+Umgesetzt: Einprozess-Mehrstufenkodierung mit Rückfallkette, Encoder-Erkennung per Probelauf, Encoderwahl (`WORKER_ENCODER`),
+Segment-Upload während der Kodierung, Umbenennung der von FFmpeg nummerierten Init-Dateien auf `init.mp4`.
+
+Messung (Beobachtung, ein Lauf, drei CPUs, 60 s 1080p synthetisch, fünf Stufen, lokaler Azurite): Einprozess 64 s, Stufe für Stufe 74 s.
+Nicht wiederholt und nicht mit echten Filmen; daraus folgt keine Empfehlung.
+
+Geprüft: Querformat mit Ton, Hochformat ohne Ton, sehr kleine Quelle (eine Stufe), WMV, Ausfall von NVENC/QSV/VAAPI im Container mit Rückfall auf `libx264`.
+
+Nicht umgesetzt oder nicht geprüft:
+- Hardware-Encoder auf echter Hardware (NVENC, VideoToolbox, QSV, VAAPI, AMF): Die Argumente sind nur durch Unit-Tests und den Probelauf im Container (alle fehlgeschlagen, wie erwartet) abgesichert.
+- Optionales sicheres Remux, HEVC und AV1 (Experimentalstatus nicht begonnen), 2160p-Stufe.
+- Profile Fast/Balanced/Quality kommen mit P5; bis dahin gilt `Legacy`.
+
 ## Entscheidungen
 
 - Jobs und Worker liegen als JSON-Dokument mit ETag in Azure Table Storage; keine zusätzliche Infrastruktur.
