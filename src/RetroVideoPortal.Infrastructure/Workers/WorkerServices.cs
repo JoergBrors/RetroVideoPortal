@@ -84,6 +84,9 @@ public sealed class WorkerRegistry(IDocumentStore<WorkerRecord> store, TimeProvi
     public Task<bool> RevokeAsync(string workerId, CancellationToken ct = default) =>
         ChangeAsync(workerId, x => x with { Revoked = true, SecretHash = "", RegistrationCodeHash = "" }, ct);
 
+    public Task<bool> SetBenchmarkAsync(string workerId, double score, CancellationToken ct = default) =>
+        ChangeAsync(workerId, x => x with { BenchmarkScore = double.IsFinite(score) ? Math.Clamp(score, 0, 1000) : 0 }, ct);
+
     public Task<bool> HeartbeatAsync(string workerId, string platform, string version, string encoders, CancellationToken ct = default, string? name = null) =>
         ChangeAsync(workerId, x => x with { Name = name is { Length: > 0 and <= 60 } ? name : x.Name, Platform = Cut(platform), Version = Cut(version), Encoders = Cut(encoders), LastHeartbeatUtc = time.GetUtcNow() }, ct);
 
@@ -123,11 +126,11 @@ public sealed class TranscodeJobQueue(IDocumentStore<TranscodeJob> store, TimePr
         return job;
     }
 
-    public async Task<TranscodeJob?> ClaimAsync(string workerId, string storageIdentity, CancellationToken ct = default, IReadOnlyCollection<string>? jobTypes = null)
+    public async Task<TranscodeJob?> ClaimAsync(string workerId, string storageIdentity, CancellationToken ct = default, IReadOnlyCollection<string>? jobTypes = null, Func<TranscodeJob, bool>? allowed = null)
     {
         var now = time.GetUtcNow();
         var candidates = (await store.ListAsync(ct))
-            .Where(x => x.Value.StorageIdentity == storageIdentity && x.Value.IsClaimable(now) && (jobTypes is not { Count: > 0 } || jobTypes.Contains(x.Value.JobType)))
+            .Where(x => x.Value.StorageIdentity == storageIdentity && x.Value.IsClaimable(now) && (jobTypes is not { Count: > 0 } || jobTypes.Contains(x.Value.JobType)) && (allowed is null || allowed(x.Value)))
             .OrderByDescending(x => x.Value.Priority).ThenBy(x => x.Value.CreatedUtc);
         foreach (var candidate in candidates)
         {
@@ -142,6 +145,10 @@ public sealed class TranscodeJobQueue(IDocumentStore<TranscodeJob> store, TimePr
         (await store.ListAsync(ct)).Select(x => x.Value).OrderByDescending(x => x.CreatedUtc).ToList();
 
     public Task<TranscodeJob?> CancelAsync(string jobId, CancellationToken ct = default) => ApplyAsync(jobId, job => TranscodeJobTransitions.Cancel(job, time.GetUtcNow()), ct);
+    /// <summary>Legt einen noch nicht laufenden Auftrag auf einen Worker fest; leer hebt die Festlegung auf.</summary>
+    public Task<TranscodeJob?> PinAsync(string jobId, string workerId, CancellationToken ct = default) =>
+        ApplyAsync(jobId, job => job.State == TranscodeJobState.Queued ? job with { PinnedWorkerId = workerId } : null, ct);
+
     public Task<TranscodeJob?> RetryAsync(string jobId, CancellationToken ct = default) => ApplyAsync(jobId, TranscodeJobTransitions.Retry, ct);
 
     /// <summary>Liefert den Job nur dem Worker, der ihn mit gültiger Lease hält.</summary>

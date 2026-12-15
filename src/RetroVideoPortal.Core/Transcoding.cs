@@ -9,7 +9,7 @@ public sealed record TranscodeJob(
     string AssignedWorkerId = "", int Attempt = 0, DateTimeOffset? LeaseExpiresUtc = null, long FencingToken = 0,
     string ConfigurationSnapshot = "", int Progress = 0, string Stage = "",
     DateTimeOffset? StartedUtc = null, DateTimeOffset? CompletedUtc = null, string LastError = "", string OutputGeneration = "",
-    string JobType = "hls", int ConfigurationVersion = 0)
+    string JobType = "hls", int ConfigurationVersion = 0, string PinnedWorkerId = "", string Detail = "")
 {
     public bool IsActive => State is TranscodeJobState.Assigned or TranscodeJobState.Running;
     public bool IsClaimable(DateTimeOffset now) =>
@@ -84,7 +84,39 @@ public static class TranscodeJobTransitions
 public sealed record WorkerRecord(
     string WorkerId, string Name, DateTimeOffset CreatedUtc, string RegistrationCodeHash = "", DateTimeOffset? RegistrationExpiresUtc = null,
     string SecretHash = "", bool Enabled = true, bool Draining = false, bool Revoked = false,
-    string Platform = "", string Version = "", string Encoders = "", DateTimeOffset? LastHeartbeatUtc = null, bool IsLocal = false);
+    string Platform = "", string Version = "", string Encoders = "", DateTimeOffset? LastHeartbeatUtc = null, bool IsLocal = false, double BenchmarkScore = 0);
+
+/// <summary>Wer innerhalb der erlaubten Worker einen wartenden Auftrag übernehmen darf.</summary>
+public enum SchedulingStrategy { Balanced, LocalOnly, RemoteOnly, HardwareFirst, Fastest, Manual }
+
+/// <summary>Reine Entscheidung, ob ein Worker einen Auftrag jetzt übernehmen darf. Bei Abfrage-Verfahren fragt jeder Worker selbst.</summary>
+public static class Scheduling
+{
+    /// <summary>So lange hat der bevorzugte Worker Vorrang, bevor ein anderer einspringt.</summary>
+    public static readonly TimeSpan Grace = TimeSpan.FromSeconds(60);
+
+    public static bool HasHardware(WorkerRecord worker) =>
+        worker.Encoders.Split(',', StringSplitOptions.RemoveEmptyEntries).Any(e => e.Trim() is not ("libx264" or ""));
+
+    public static bool MayClaim(SchedulingStrategy strategy, WorkerRecord claimant, IReadOnlyCollection<WorkerRecord> online, TranscodeJob job, DateTimeOffset now)
+    {
+        var others = online.Where(w => w.WorkerId != claimant.WorkerId).ToList();
+        // Ein festgelegter Worker hat Vorrang, solange er erreichbar ist.
+        if (job.PinnedWorkerId.Length > 0 && (job.PinnedWorkerId == claimant.WorkerId || others.All(w => w.WorkerId != job.PinnedWorkerId)))
+            return strategy != SchedulingStrategy.Manual || job.PinnedWorkerId == claimant.WorkerId;
+        if (job.PinnedWorkerId.Length > 0) return false;
+        var waited = now - job.CreatedUtc;
+        return strategy switch
+        {
+            SchedulingStrategy.LocalOnly => claimant.IsLocal,
+            SchedulingStrategy.RemoteOnly => !claimant.IsLocal,
+            SchedulingStrategy.Manual => false,
+            SchedulingStrategy.HardwareFirst => HasHardware(claimant) || !others.Any(HasHardware) || waited > Grace,
+            SchedulingStrategy.Fastest => claimant.BenchmarkScore >= others.Select(w => w.BenchmarkScore).DefaultIfEmpty(0).Max() || waited > Grace,
+            _ => true
+        };
+    }
+}
 
 /// <summary>Betriebsart: Welche Worker dürfen Jobs übernehmen. Unbekannte Werte gelten als Local.</summary>
 public enum WorkerMode { Local, Hybrid, RemoteOnly }

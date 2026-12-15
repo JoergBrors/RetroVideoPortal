@@ -120,6 +120,17 @@ public sealed class WorkerApiTests
     }
 
     [Fact]
+    public async Task WorkerCanUnregisterItselfAndLosesAccess()
+    {
+        await using var host = await StartAsync("Local");
+        await SignInAsync(host, isLocal: true);
+        Assert.Equal(HttpStatusCode.OK, (await host.Http.PostAsync("/api/workers/v1/benchmark", JsonContent.Create(new { score = 3.5 }))).StatusCode);
+        Assert.Equal(3.5, (await host.Registry.ListAsync()).Single().BenchmarkScore);
+        Assert.Equal(HttpStatusCode.OK, (await host.Http.PostAsync("/api/workers/v1/unregister", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ClaimAsync(host)).StatusCode);
+    }
+
+    [Fact]
     public async Task MissingCredentialsAreRejected()
     {
         await using var host = await StartAsync("Local");

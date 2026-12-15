@@ -4,6 +4,7 @@ using RetroVideoPortal.Infrastructure.Workers;
 namespace RetroVideoPortal.Web;
 
 public sealed record JobClaimRequest(string[]? JobTypes);
+public sealed record BenchmarkRequest(double Score);
 public sealed record WorkerRegisterRequest(string WorkerId, string Code);
 public sealed record WorkerHeartbeatRequest(string? Platform, string? Version, string? Encoders, string? Name = null);
 public sealed record JobReportRequest(long FencingToken, string? Stage, int Progress);
@@ -39,6 +40,15 @@ public static class WorkerApi
             return Results.Ok();
         });
 
+        api.MapPost("/benchmark", async (BenchmarkRequest request, HttpContext http, WorkerRegistry registry, CancellationToken ct) =>
+            await Authenticate(http, registry, ct) is not { } worker ? Results.Unauthorized()
+            : await registry.SetBenchmarkAsync(worker.WorkerId, request.Score, ct) ? Results.Ok() : Results.Conflict());
+
+        // Der Worker meldet sich selbst ab; sein Schlüssel ist danach ungültig.
+        api.MapPost("/unregister", async (HttpContext http, WorkerRegistry registry, CancellationToken ct) =>
+            await Authenticate(http, registry, ct) is not { } worker ? Results.Unauthorized()
+            : await registry.RevokeAsync(worker.WorkerId, ct) ? Results.Ok() : Results.Conflict());
+
         api.MapGet("/configuration", async (HttpContext http, WorkerRegistry registry, TranscodeSettingsService settings, CancellationToken ct) =>
         {
             if (await Authenticate(http, registry, ct) is not { } worker) return Results.Unauthorized();
@@ -58,7 +68,11 @@ public static class WorkerApi
             if (worker.Draining || settings.Current.Paused || !WorkerModes.Allows(settings.Current.Mode, worker.IsLocal)) return Results.NoContent();
             // HLS_AZURE_ENABLED=false: keine Konvertierung gegen den Azure-Storage.
             if (WorkerStorage.Identity(config).StartsWith("azure:", StringComparison.Ordinal) && !config.GetValue("Workers:AzureEnabled", true)) return Results.NoContent();
-            var job = await queue.ClaimAsync(worker.WorkerId, WorkerStorage.Identity(config), ct, request?.JobTypes);
+            var now = TimeProvider.System.GetUtcNow();
+            var online = (await registry.ListAsync(ct)).Where(w => TranscodeStatistics.IsOnline(w, now) && !w.Draining).ToList();
+            var strategy = settings.Current.Strategy;
+            var job = await queue.ClaimAsync(worker.WorkerId, WorkerStorage.Identity(config), ct, request?.JobTypes,
+                candidate => Scheduling.MayClaim(strategy, worker, online, candidate, now));
             // Ohne Besitzerkennung: der Worker braucht sie nicht.
             return job is null ? Results.NoContent() : Results.Ok(new { job.JobId, job.JobType, job.FencingToken, job.SourceETag, job.OutputGeneration, job.LeaseExpiresUtc });
         });

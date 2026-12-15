@@ -6,7 +6,7 @@ public sealed record TranscodeSettings(
     string CustomPreset = "veryfast", int CustomSegmentSeconds = 6, IReadOnlyList<HlsRendition>? CustomRenditions = null,
     string Encoder = "auto", int JobTimeoutMinutes = 180, int UploadParallelism = 4,
     int CacheSizeGb = 20, int MinFreeDiskGb = 5, int RetentionHours = 24,
-    int HeartbeatSeconds = 15, int PollIntervalSeconds = 10, int Version = 0);
+    int HeartbeatSeconds = 15, int PollIntervalSeconds = 10, int Version = 0, SchedulingStrategy Strategy = SchedulingStrategy.Balanced);
 
 public static class TranscodeProfiles
 {
@@ -39,6 +39,7 @@ public static class TranscodeProfiles
         var errors = new List<string>();
         void Range(string name, int value, int min, int max) { if (value < min || value > max) errors.Add($"{name} muss zwischen {min} und {max} liegen."); }
         if (!Enum.IsDefined(s.Mode)) errors.Add("Unbekannte Betriebsart.");
+        if (!Enum.IsDefined(s.Strategy)) errors.Add("Unbekannte Strategie.");
         if (!Names.Contains(s.Profile)) errors.Add("Unbekanntes Profil.");
         if (!Presets.Contains(s.CustomPreset)) errors.Add("Unbekannte Geschwindigkeitsstufe (Preset).");
         if (s.Encoder != "auto" && !RetroVideoPortalEncoders.IsKnown(s.Encoder)) errors.Add("Unbekannter Encoder.");

@@ -51,7 +51,7 @@ public sealed class TranscodingModel(TranscodeSettingsService settings, WorkerRe
         return RedirectToPage(new { section });
     }
 
-    public Task<IActionResult> OnPostGeneralAsync(WorkerMode mode, bool paused) => SaveAsync("general", s => s with { Mode = mode, Paused = paused });
+    public Task<IActionResult> OnPostGeneralAsync(WorkerMode mode, SchedulingStrategy strategy, bool paused) => SaveAsync("general", s => s with { Mode = mode, Strategy = strategy, Paused = paused });
     public Task<IActionResult> OnPostProfileAsync(string profile, string preset, int segmentSeconds) =>
         SaveAsync("profiles", s => s with { Profile = profile, CustomPreset = preset, CustomSegmentSeconds = segmentSeconds });
     public Task<IActionResult> OnPostHardwareAsync(string encoder) => SaveAsync("hardware", s => s with { Encoder = encoder });
@@ -99,6 +99,9 @@ public sealed class TranscodingModel(TranscodeSettingsService settings, WorkerRe
         TempData["TranscodeNotice"] = await action(id) is not null ? done : "Der Auftrag wurde nicht gefunden oder ist in diesem Zustand nicht änderbar.";
         return RedirectToPage(new { section = "queue" });
     }
+
+    /// <summary>Leere Worker-ID hebt die Festlegung auf. Nur für noch wartende Aufträge.</summary>
+    public Task<IActionResult> OnPostPinAsync(string id, string? workerId) => JobAsync(id, x => queue.PinAsync(x, workerId ?? ""), "Zuweisung gespeichert.");
 
     public Task<IActionResult> OnPostCancelAsync(string id) => JobAsync(id, x => queue.CancelAsync(x), "Auftrag abgebrochen.");
 

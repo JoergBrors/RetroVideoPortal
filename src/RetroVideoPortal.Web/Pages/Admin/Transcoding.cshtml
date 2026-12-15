@@ -30,6 +30,16 @@
                         <option value="RemoteOnly" selected="@(Model.Settings.Mode == WorkerMode.RemoteOnly)">Nur extern – nur registrierte externe Worker</option>
                     </select>
                 </label>
+                <label>Verteilung auf mehrere Worker
+                    <select name="strategy">
+                        <option value="Balanced" selected="@(Model.Settings.Strategy == SchedulingStrategy.Balanced)">Ausgewogen – wer zuerst fragt</option>
+                        <option value="HardwareFirst" selected="@(Model.Settings.Strategy == SchedulingStrategy.HardwareFirst)">Hardware zuerst – CPU-Worker springen nach 60 s ein</option>
+                        <option value="Fastest" selected="@(Model.Settings.Strategy == SchedulingStrategy.Fastest)">Schnellster zuerst – nach gemessenem Benchmark, andere nach 60 s</option>
+                        <option value="LocalOnly" selected="@(Model.Settings.Strategy == SchedulingStrategy.LocalOnly)">Nur lokale Worker</option>
+                        <option value="RemoteOnly" selected="@(Model.Settings.Strategy == SchedulingStrategy.RemoteOnly)">Nur externe Worker</option>
+                        <option value="Manual" selected="@(Model.Settings.Strategy == SchedulingStrategy.Manual)">Manuell – nur Aufträge, die einem Worker zugewiesen sind</option>
+                    </select>
+                </label>
                 <label class="field-row"><span><input type="checkbox" name="paused" value="true" checked="@Model.Settings.Paused" /> Warteschlange anhalten (keine neuen Aufträge vergeben)</span></label>
                 <p class="muted">Gilt ohne Neustart. Laufende Aufträge werden nicht abgebrochen und laufen mit ihrem bisherigen Worker zu Ende.</p>
                 <div class="actions"><button type="submit" class="primary">Speichern</button></div>
@@ -108,14 +118,14 @@
                 <div class="notice" role="alert"><strong>Registrierungscode – nur jetzt sichtbar.</strong> Gültig bis @created.ExpiresUtc.ToString("u"), einmal einlösbar, nur über HTTPS.<br />Worker-ID: <code>@created.WorkerId</code><br />Code: <code>@created.Code</code></div>
             }
             <div class="table-wrap"><table>
-                <thead><tr><th>Name</th><th>Art</th><th>Status</th><th>Plattform</th><th>Encoder</th><th>Letzter Kontakt</th><th>Aktion</th></tr></thead>
+                <thead><tr><th>Name</th><th>Art</th><th>Status</th><th>Plattform</th><th>Encoder</th><th>Benchmark</th><th>Letzter Kontakt</th><th>Aktion</th></tr></thead>
                 <tbody>
                 @foreach (var w in Model.Workers)
                 {
                     var state = w.Revoked ? "widerrufen" : !w.Enabled ? "deaktiviert" : w.Draining ? "läuft aus" : w.SecretHash.Length == 0 ? "nicht registriert" : TranscodeStatistics.IsOnline(w, Model.Now) ? "online" : "offline";
                     <tr>
                         <td>@w.Name</td><td>@(w.IsLocal ? "lokal" : "extern")</td><td class="@(state == "online" ? "ok" : state is "widerrufen" or "offline" ? "bad" : "")">@state</td>
-                        <td>@(w.Platform.Length > 0 ? w.Platform : "–")</td><td>@(w.Encoders.Length > 0 ? w.Encoders : "–")</td><td>@Ago(w.LastHeartbeatUtc)</td>
+                        <td>@(w.Platform.Length > 0 ? w.Platform : "–")</td><td>@(w.Encoders.Length > 0 ? w.Encoders : "–")</td><td>@(w.BenchmarkScore > 0 ? $"{w.BenchmarkScore:0.0}× Echtzeit (gemessen)" : "–")</td><td>@Ago(w.LastHeartbeatUtc)</td>
                         <td>
                             @if (!w.Revoked)
                             {
@@ -126,7 +136,7 @@
                         </td>
                     </tr>
                 }
-                @if (Model.Workers.Count == 0) { <tr><td colspan="7" class="muted">Noch kein Worker. Der mitgelieferte Docker-Worker erscheint nach dem Start.</td></tr> }
+                @if (Model.Workers.Count == 0) { <tr><td colspan="8" class="muted">Noch kein Worker. Der mitgelieferte Docker-Worker erscheint nach dem Start.</td></tr> }
                 </tbody>
             </table></div>
             <h3>Externen Worker registrieren</h3>
@@ -152,6 +162,12 @@
                         <td>@if (job.IsActive) { <progress class="conversion" max="100" value="@job.Progress"></progress><span class="muted">@job.Progress % (vom Worker gemeldet)</span> } else { @(job.State == TranscodeJobState.Completed ? "100 %" : "–") }</td>
                         <td>@job.Attempt</td><td>@worker</td><td>@Ago(job.CreatedUtc)</td><td>@(job.LastError.Length > 0 ? job.LastError : "–")</td>
                         <td>
+                            @if (job.State == TranscodeJobState.Queued)
+                            {
+                                <form method="post" asp-page-handler="Pin" class="inline"><input type="hidden" name="id" value="@job.JobId" />
+                                    <select name="workerId" aria-label="Worker zuweisen"><option value="">frei</option>@foreach (var w in Model.Workers.Where(w => !w.Revoked)) { <option value="@w.WorkerId" selected="@(job.PinnedWorkerId == w.WorkerId)">@w.Name</option> }</select>
+                                    <button type="submit">Zuweisen</button></form>
+                            }
                             @if (job.State is TranscodeJobState.Queued or TranscodeJobState.Assigned or TranscodeJobState.Running)
                             { <form method="post" asp-page-handler="Cancel" class="inline"><input type="hidden" name="id" value="@job.JobId" /><button type="submit">Abbrechen</button></form> }
                             @if (job.State is TranscodeJobState.Failed or TranscodeJobState.Cancelled)

@@ -12,7 +12,7 @@ namespace RetroVideoPortal.Infrastructure.Workers;
 public sealed record TranscodeCredentials(Uri SourceUrl, Uri OutputUrl, DateTimeOffset ExpiresUtc);
 
 /// <summary>Portalseite eines Auftrags: eng begrenzte SAS ausgeben, Ausgabe prüfen und erst dann veröffentlichen.</summary>
-public sealed class TranscodePublisher(TranscodeJobQueue queue, BlobVideoStorage blobs, TranscodeSettingsService settings, ILogger<TranscodePublisher> logger)
+public sealed class TranscodePublisher(TranscodeJobQueue queue, BlobVideoStorage blobs, TranscodeSettingsService settings, IConfiguration configuration, ILogger<TranscodePublisher> logger)
 {
     private static string OutputContainer(TranscodeJob job) => HlsLayout.GenerationContainerFor(job.SourceBlob, job.OutputGeneration);
 
@@ -20,8 +20,10 @@ public sealed class TranscodePublisher(TranscodeJobQueue queue, BlobVideoStorage
     {
         if (await queue.GetHeldAsync(jobId, worker.WorkerId, token, ct) is not { } job) return null;
         var azure = job.StorageIdentity.StartsWith("azure:", StringComparison.Ordinal);
-        // Der lokale Emulator ist von externen Workern nicht erreichbar; docker-interne Adressen gehen nie nach außen.
-        if (!azure && !worker.IsLocal) return null;
+        // Der lokale Emulator ist von außen nur über einen eigens eingetragenen Übertragungsendpunkt erreichbar;
+        // docker-interne und Loopback-Adressen gehen nie an externe Worker.
+        Uri? transfer = null;
+        if (!azure && !worker.IsLocal && (transfer = TransferEndpoint(configuration)) is null) return null;
         if (!await blobs.GetVideoClient(job.SourceBlob).ExistsAsync(ct))
         {
             await queue.FailAsync(jobId, worker.WorkerId, token, "SourceMissing", retry: false, ct);
@@ -31,8 +33,16 @@ public sealed class TranscodePublisher(TranscodeJobQueue queue, BlobVideoStorage
         foreach (var name in new[] { HlsLayout.ContainerFor(job.SourceBlob), OutputContainer(job) })
             await blobs.GetContainer(name).CreateIfNotExistsAsync(PublicAccessType.None, metadata, ct);
         var expires = DateTimeOffset.UtcNow.AddMinutes(settings.EffectiveJobTimeoutMinutes() + 15);
-        var (source, output) = await blobs.CreateTranscodeSasAsync(job.SourceBlob, OutputContainer(job), expires, forBrowserHost: false, ct);
+        var (source, output) = await blobs.CreateTranscodeSasAsync(job.SourceBlob, OutputContainer(job), expires, transfer, ct);
         return new(source, output, expires);
+    }
+
+    /// <summary>Nur ein absoluter Endpunkt mit echtem Hostnamen oder externer IP; nie localhost, Loopback oder ein einzelnes Wort wie "azurite".</summary>
+    public static Uri? TransferEndpoint(IConfiguration configuration)
+    {
+        if (!Uri.TryCreate(configuration["Workers:TransferEndpoint"], UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http") || uri.IsLoopback) return null;
+        if (!System.Net.IPAddress.TryParse(uri.Host, out _) && !uri.Host.Contains('.')) return null;
+        return uri;
     }
 
     public async Task WriteStatusAsync(TranscodeJob job, CancellationToken ct)

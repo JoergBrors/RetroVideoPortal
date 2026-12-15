@@ -415,7 +415,7 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
     }
 
     /// <summary>SAS für genau einen Konvertierungsauftrag: Quelle lesen, Ausgabecontainer beschreiben.</summary>
-    public async Task<(Uri Source, Uri Output)> CreateTranscodeSasAsync(string videoBlobName, string outputContainer, DateTimeOffset expiresUtc, bool forBrowserHost, CancellationToken ct = default)
+    public async Task<(Uri Source, Uri Output)> CreateTranscodeSasAsync(string videoBlobName, string outputContainer, DateTimeOffset expiresUtc, Uri? transferEndpoint, CancellationToken ct = default)
     {
         if (!outputContainer.StartsWith(HlsLayout.ContainerPrefix, StringComparison.Ordinal)) throw new InvalidOperationException("Ungültiger Ausgabecontainer.");
         var protocol = _requireHttps ? SasProtocol.Https : SasProtocol.HttpsAndHttp;
@@ -428,7 +428,9 @@ public sealed class BlobVideoStorage(BlobServiceClient service, IConfiguration c
         var container = service.GetBlobContainerClient(outputContainer);
         var output = !_useEntra ? container.GenerateSasUri(write)
             : container.GenerateUserDelegationSasUri(write, (await service.GetUserDelegationKeyAsync(starts, expiresUtc, ct)).Value);
-        return forBrowserHost ? (ToBrowserUri(source), ToBrowserUri(output)) : (source, output);
+        if (transferEndpoint is null) return (source, output);
+        Uri Move(Uri uri) => new UriBuilder(uri) { Scheme = transferEndpoint.Scheme, Host = transferEndpoint.Host, Port = transferEndpoint.Port }.Uri;
+        return (Move(source), Move(output));
     }
 
     public BlobClient GetVideoClient(string blobName) => VideoBlob(blobName);
