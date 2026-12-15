@@ -104,9 +104,9 @@ async Task QuickCopyAsync(BlobClient input, BlobContainerClient source, BlobCont
         var file = Path.Combine(work.FullName, "source.wmv");
         await input.DownloadToAsync(file, limit.Token);
         var output = work.CreateSubdirectory("out").FullName;
-        await Conversion.CreatePlayableAsync(file, output, Report(target, "mp4"), limit.Token);
+        await Conversion.CreatePlayableAsync(file, output, await Conversion.ProbeAsync(file, limit.Token), Report(target, "mp4"), limit.Token);
         var thumbnail = source.GetBlobClient(VideoThumbnails.BlobNameFor(input.Name));
-        var bytes = await File.ReadAllBytesAsync(Path.Combine(output, HlsLayout.Thumbnail), limit.Token);
+        var bytes = File.Exists(Path.Combine(output, HlsLayout.Thumbnail)) ? await File.ReadAllBytesAsync(Path.Combine(output, HlsLayout.Thumbnail), limit.Token) : [];
         if (VideoThumbnails.IsJpeg(bytes) && !await thumbnail.ExistsAsync(limit.Token))
             await thumbnail.UploadAsync(BinaryData.FromBytes(bytes), new BlobUploadOptions { HttpHeaders = new BlobHttpHeaders { ContentType = "image/jpeg" } }, limit.Token);
         await target.GetBlobClient(MediaFormats.PlayableCopy).UploadAsync(Path.Combine(output, MediaFormats.PlayableCopy), new BlobUploadOptions { HttpHeaders = new BlobHttpHeaders { ContentType = "video/mp4" } }, limit.Token);
@@ -158,7 +158,7 @@ async Task ConvertAsync(BlobClient input, BlobContainerClient source, BlobContai
         var file = Path.Combine(work.FullName, "source" + MediaFormats.Extension(input.Name));
         await input.DownloadToAsync(file, limit.Token);
         var output = work.CreateSubdirectory("out").FullName;
-        var rungs = await Conversion.BuildHlsAsync(file, output, HlsProfile.Legacy, Report(target, "hls"), limit.Token);
+        var rungs = await Conversion.BuildHlsAsync(file, output, await Conversion.ProbeAsync(file, limit.Token), HlsProfile.Legacy, Report(target, "hls"), null, limit.Token);
         // Master-Playlist zuletzt, erst dann gilt der Film als bereit.
         foreach (var path in Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories).OrderBy(x => x.EndsWith(HlsLayout.MasterPlaylist, StringComparison.Ordinal)))
         {

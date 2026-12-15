@@ -6,6 +6,7 @@ using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using RetroVideoPortal.Core;
 using RetroVideoPortal.Infrastructure.Storage;
+using RetroVideoPortal.Infrastructure.Workers;
 
 namespace RetroVideoPortal.Transcoder;
 
@@ -23,6 +24,15 @@ public sealed class ApiWorker(Uri portal, string identityDirectory, string boots
     private readonly TimeSpan _poll = Seconds("WORKER_POLL_INTERVAL_SECONDS", 10, 2, 300);
     private readonly TimeSpan _heartbeat = Seconds("WORKER_HEARTBEAT_SECONDS", 15, 5, 60);
     private readonly TimeSpan _timeout = TimeSpan.FromMinutes(int.TryParse(Environment.GetEnvironmentVariable("Hls__TimeoutMinutes"), out var m) ? Math.Max(5, m) : 180);
+    private static int Number(string name, int fallback, int min, int max) =>
+        int.TryParse(Environment.GetEnvironmentVariable(name), out var value) ? Math.Clamp(value, min, max) : fallback;
+
+    private readonly string _name = Environment.GetEnvironmentVariable("WORKER_NAME") is { Length: > 0 } name ? name : Environment.MachineName;
+    private readonly int _maxJobs = Number("WORKER_MAX_JOBS", 1, 1, 8);
+    private readonly int _uploads = Number("WORKER_UPLOAD_PARALLELISM", 4, 1, 16);
+    private readonly long _minFreeBytes = Number("WORKER_MIN_FREE_DISK_GB", 5, 0, 10_000) * 1024L * 1024 * 1024;
+    private readonly SourceCache _cache = new(Path.Combine(workDirectory, "cache"), Number("WORKER_CACHE_SIZE_GB", 20, 1, 10_000) * 1024L * 1024 * 1024,
+        TimeSpan.FromHours(Number("WORKER_CACHE_RETENTION_HOURS", 24, 1, 720)));
     private readonly SemaphoreSlim _registering = new(1, 1);
     private Identity? _identity;
 
@@ -33,8 +43,12 @@ public sealed class ApiWorker(Uri portal, string identityDirectory, string boots
     {
         // Reste eines abgebrochenen Laufs verwerfen.
         foreach (var directory in Directory.EnumerateDirectories(workDirectory, "job-*")) Directory.Delete(directory, recursive: true);
+        Directory.CreateDirectory(Path.Combine(workDirectory, "cache"));
+        foreach (var partial in Directory.EnumerateFiles(Path.Combine(workDirectory, "cache"), "*.part")) File.Delete(partial);
         // Der zweite Kanal nimmt nur die schnelle MP4, damit sie nicht hinter einer langen Konvertierung wartet.
-        await Task.WhenAll(HeartbeatLoopAsync(ct), ClaimLoopAsync(["hls", "mp4"], ct), ClaimLoopAsync(["mp4"], ct));
+        var loops = new List<Task> { HeartbeatLoopAsync(ct), ClaimLoopAsync(["mp4"], ct) };
+        for (var slot = 0; slot < _maxJobs; slot++) loops.Add(ClaimLoopAsync(["hls", "mp4"], ct));
+        await Task.WhenAll(loops);
     }
 
     private async Task HeartbeatLoopAsync(CancellationToken ct)
@@ -43,7 +57,7 @@ public sealed class ApiWorker(Uri portal, string identityDirectory, string boots
         {
             try
             {
-                using var response = await SendAsync("heartbeat", new { platform = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, version = "1", encoders = "libx264" }, ct);
+                using var response = await SendAsync("heartbeat", new { platform = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, version = "1", encoders = "libx264", name = _name }, ct);
                 // Für den Container-Healthcheck.
                 if (response?.IsSuccessStatusCode == true) await File.WriteAllTextAsync(Path.Combine(workDirectory, "heartbeat"), "", ct);
             }
@@ -58,6 +72,8 @@ public sealed class ApiWorker(Uri portal, string identityDirectory, string boots
         {
             try
             {
+                // Zu wenig freier Platz: keine neuen Aufträge, bis wieder Platz ist.
+                if (FreeBytes() < _minFreeBytes) { _cache.Evict(); await Task.Delay(_poll, ct); continue; }
                 using var response = await SendAsync("jobs/claim", new { jobTypes }, ct);
                 if (response?.StatusCode == HttpStatusCode.OK)
                 {
@@ -69,6 +85,8 @@ public sealed class ApiWorker(Uri portal, string identityDirectory, string boots
             await Task.Delay(_poll + TimeSpan.FromMilliseconds(Random.Shared.Next(1000)), ct);
         }
     }
+
+    private long FreeBytes() { try { return new DriveInfo(workDirectory).AvailableFreeSpace; } catch (ArgumentException) { return long.MaxValue; } }
 
     private async Task RunJobAsync(Claim claim, CancellationToken stopping)
     {
@@ -92,27 +110,40 @@ public sealed class ApiWorker(Uri portal, string identityDirectory, string boots
                 credentials = (await response.Content.ReadFromJsonAsync<Credentials>(limit.Token))!;
 
             var options = new BlobClientOptions(BlobClientOptions.ServiceVersion.V2025_11_05);
-            var source = Path.Combine(work.FullName, "source" + MediaFormats.Extension(job.SourceBlob));
-            await new BlobClient(credentials.SourceUrl, options).DownloadToAsync(source,
-                new BlobDownloadToOptions { Conditions = new BlobRequestConditions { IfMatch = new ETag($"\"{job.SourceETag}\"") } }, limit.Token);
+            // Je Quellversion nur ein Download; die zweite Stufe eines WMV-Films nutzt die Datei weiter.
+            var sourceUrl = new BlobClient(credentials.SourceUrl, options);
+            using var source = await _cache.AcquireAsync(SourceCache.Key(credentials.SourceUrl, job.SourceETag), MediaFormats.Extension(job.SourceBlob),
+                partial => sourceUrl.DownloadToAsync(partial, new BlobDownloadToOptions { Conditions = new BlobRequestConditions { IfMatch = new ETag($"\"{job.SourceETag}\"") } }, limit.Token), limit.Token);
+            var downloaded = System.Diagnostics.Stopwatch.GetElapsedTime(started);
 
+            var probe = await Conversion.ProbeAsync(source.Path, limit.Token);
             var output = work.CreateSubdirectory("out").FullName;
-            if (claim.JobType == "mp4") await Conversion.CreatePlayableAsync(source, output, x => Volatile.Write(ref percent, x), limit.Token);
+            var container = new BlobContainerClient(credentials.OutputUrl, options);
+            var uploads = new List<Task>();
+            var slots = new SemaphoreSlim(_uploads);
+            async Task UploadAsync(string file)
+            {
+                var name = Path.GetRelativePath(output, file).Replace('\\', '/');
+                await slots.WaitAsync(limit.Token);
+                try { await container.GetBlobClient(name).UploadAsync(file, new BlobUploadOptions { HttpHeaders = new BlobHttpHeaders { ContentType = Conversion.ContentType(name) } }, limit.Token); }
+                finally { slots.Release(); }
+            }
+            if (claim.JobType == "mp4") await Conversion.CreatePlayableAsync(source.Path, output, probe, x => Volatile.Write(ref percent, x), limit.Token);
             else
             {
                 var profile = job.ConfigurationSnapshot.Length > 0 ? JsonSerializer.Deserialize<HlsProfile>(job.ConfigurationSnapshot)! : HlsProfile.Legacy;
-                await Conversion.BuildHlsAsync(source, output, profile, x => Volatile.Write(ref percent, x), limit.Token);
+                // Fertige Stufen laufen hoch, während die nächste kodiert wird. Begrenzt durch die Zahl der Upload-Plätze.
+                await Conversion.BuildHlsAsync(source.Path, output, probe, profile, x => Volatile.Write(ref percent, x),
+                    folder => { uploads.AddRange(Directory.EnumerateFiles(folder).Select(UploadAsync)); return Task.CompletedTask; }, limit.Token);
             }
-
-            var container = new BlobContainerClient(credentials.OutputUrl, options);
-            // Die Master-Playlist zuletzt.
-            foreach (var file in Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories).OrderBy(x => x.EndsWith(HlsLayout.MasterPlaylist, StringComparison.Ordinal)))
-            {
-                var name = Path.GetRelativePath(output, file).Replace('\\', '/');
-                await container.GetBlobClient(name).UploadAsync(file, new BlobUploadOptions { HttpHeaders = new BlobHttpHeaders { ContentType = Conversion.ContentType(name) } }, limit.Token);
-            }
+            var encoded = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+            // Master-Playlist zuletzt: erst danach ist die Ausgabe vollständig.
+            // MP4-Aufträge laden ihre Dateien erst jetzt hoch, HLS-Stufen liefen schon während der Kodierung.
+            if (claim.JobType == "mp4") uploads.AddRange(Directory.EnumerateFiles(output).Select(UploadAsync));
+            await Task.WhenAll(uploads);
+            foreach (var file in Directory.EnumerateFiles(output).Where(x => x.EndsWith(HlsLayout.MasterPlaylist, StringComparison.Ordinal))) await UploadAsync(file);
             using (await ExpectAsync(await SendAsync($"{path}/complete", token, limit.Token))) { }
-            Console.WriteLine($"Job.Completed {claim.JobId} Type {claim.JobType} Seconds {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds:F0}");
+            Console.WriteLine($"Job.Completed {claim.JobId} Type {claim.JobType} Cached {source.WasCached} DownloadSeconds {downloaded.TotalSeconds:F0} EncodedAtSeconds {encoded.TotalSeconds:F0} TotalSeconds {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds:F0}");
         }
         catch (Exception e) when (!stopping.IsCancellationRequested)
         {

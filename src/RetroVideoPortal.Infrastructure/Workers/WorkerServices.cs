@@ -78,8 +78,8 @@ public sealed class WorkerRegistry(IDocumentStore<WorkerRecord> store, TimeProvi
     public Task<bool> RevokeAsync(string workerId, CancellationToken ct = default) =>
         ChangeAsync(workerId, x => x with { Revoked = true, SecretHash = "", RegistrationCodeHash = "" }, ct);
 
-    public Task<bool> HeartbeatAsync(string workerId, string platform, string version, string encoders, CancellationToken ct = default) =>
-        ChangeAsync(workerId, x => x with { Platform = Cut(platform), Version = Cut(version), Encoders = Cut(encoders), LastHeartbeatUtc = time.GetUtcNow() }, ct);
+    public Task<bool> HeartbeatAsync(string workerId, string platform, string version, string encoders, CancellationToken ct = default, string? name = null) =>
+        ChangeAsync(workerId, x => x with { Name = name is { Length: > 0 and <= 60 } ? name : x.Name, Platform = Cut(platform), Version = Cut(version), Encoders = Cut(encoders), LastHeartbeatUtc = time.GetUtcNow() }, ct);
 
     public async Task<bool> ChangeAsync(string workerId, Func<WorkerRecord, WorkerRecord> change, CancellationToken ct = default)
     {

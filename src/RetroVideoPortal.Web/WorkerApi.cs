@@ -5,7 +5,7 @@ namespace RetroVideoPortal.Web;
 
 public sealed record JobClaimRequest(string[]? JobTypes);
 public sealed record WorkerRegisterRequest(string WorkerId, string Code);
-public sealed record WorkerHeartbeatRequest(string? Platform, string? Version, string? Encoders);
+public sealed record WorkerHeartbeatRequest(string? Platform, string? Version, string? Encoders, string? Name = null);
 public sealed record JobReportRequest(long FencingToken, string? Stage, int Progress);
 public sealed record JobFailRequest(long FencingToken, string? Error, bool Retry);
 public sealed record JobTokenRequest(long FencingToken);
@@ -28,14 +28,14 @@ public static class WorkerApi
         api.MapPost("/heartbeat", async (WorkerHeartbeatRequest request, HttpContext http, WorkerRegistry registry, CancellationToken ct) =>
         {
             if (await Authenticate(http, registry, ct) is not { } worker) return Results.Unauthorized();
-            await registry.HeartbeatAsync(worker.WorkerId, request.Platform ?? "", request.Version ?? "", request.Encoders ?? "", ct);
+            await registry.HeartbeatAsync(worker.WorkerId, request.Platform ?? "", request.Version ?? "", request.Encoders ?? "", ct, request.Name);
             return Results.Ok(new { worker.Draining });
         });
 
         api.MapPost("/capabilities", async (WorkerHeartbeatRequest request, HttpContext http, WorkerRegistry registry, CancellationToken ct) =>
         {
             if (await Authenticate(http, registry, ct) is not { } worker) return Results.Unauthorized();
-            await registry.HeartbeatAsync(worker.WorkerId, request.Platform ?? "", request.Version ?? "", request.Encoders ?? "", ct);
+            await registry.HeartbeatAsync(worker.WorkerId, request.Platform ?? "", request.Version ?? "", request.Encoders ?? "", ct, request.Name);
             return Results.Ok();
         });
 

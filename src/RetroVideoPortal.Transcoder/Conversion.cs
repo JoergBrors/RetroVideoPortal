@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using RetroVideoPortal.Core;
 using RetroVideoPortal.Infrastructure.Storage;
+using RetroVideoPortal.Infrastructure.Workers;
 
 namespace RetroVideoPortal.Transcoder;
 
@@ -9,29 +10,38 @@ namespace RetroVideoPortal.Transcoder;
 public static class Conversion
 {
     /// <summary>Schnelle MP4 und Vorschaubild für Formate, die kein Browser abspielt.</summary>
-    public static async Task CreatePlayableAsync(string source, string output, Action<int> progress, CancellationToken ct)
+    public static async Task<MediaProbe> ProbeAsync(string file, CancellationToken ct) => MediaProbe.Parse(await RunAsync("ffprobe",
+        ["-v", "error", "-show_entries", "stream=codec_type,width,height:stream_disposition=attached_pic:format=duration", "-of", "json", file], ct));
+
+    public static async Task CreatePlayableAsync(string source, string output, MediaProbe probe, Action<int> progress, CancellationToken ct)
     {
-        var duration = await DurationAsync(source, ct);
+        var duration = probe.DurationSeconds;
         // "ultrafast": größte Geschwindigkeit, dafür größere Datei. Ungerade Maße werden für H.264 abgerundet.
         await RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-i", source, "-map", "0:V:0", "-map", "0:a:0?", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
             "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart",
             Path.Combine(output, MediaFormats.PlayableCopy)], ct, Percent(progress, duration, 0, 1));
-        await RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-i", source, "-map", "0:V:0", "-vf", "thumbnail,scale=320:-2", "-frames:v", "1",
-            Path.Combine(output, HlsLayout.Thumbnail)], ct);
+        // Ein fehlendes Vorschaubild macht die MP4 nicht unbrauchbar.
+        try
+        {
+            await RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-i", source, "-map", "0:V:0", "-vf", "thumbnail,scale=320:-2", "-frames:v", "1",
+                Path.Combine(output, HlsLayout.Thumbnail)], ct);
+        }
+        catch (InvalidDataException) { Console.Error.WriteLine("Thumbnail.Skipped"); }
     }
 
     /// <summary>Schreibt Stufen und Master-Playlist nach <paramref name="output"/>; liefert die Anzahl der Stufen.</summary>
-    public static async Task<int> BuildHlsAsync(string source, string output, HlsProfile profile, Action<int> progress, CancellationToken ct)
+    /// <param name="rungFinished">Wird nach jeder fertigen Stufe aufgerufen, damit sie schon während der nächsten hochgeladen werden kann.</param>
+    public static async Task<int> BuildHlsAsync(string source, string output, MediaProbe probe, HlsProfile profile, Action<int> progress,
+        Func<string, Task>? rungFinished, CancellationToken ct)
     {
-        var probe = (await RunAsync("ffprobe", ["-v", "error", "-select_streams", "V:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", source], ct)).Trim().Split(',');
-        var (width, height) = (int.Parse(probe[0]), int.Parse(probe[1]));
+        var (width, height) = (probe.Width, probe.Height);
         var shortSide = Math.Min(width, height);
         var rungs = profile.Renditions.Where(rung => rung.Height <= shortSide).OrderByDescending(rung => rung.Height).ToList();
         if (rungs.Count == 0) rungs.Add(profile.Renditions.MinBy(rung => rung.Height)!);
         var preset = profile.Preset is "ultrafast" or "superfast" or "veryfast" or "faster" or "fast" or "medium" ? profile.Preset : "veryfast";
         var seconds = Math.Clamp(profile.SegmentSeconds, 2, 10);
 
-        var duration = await DurationAsync(source, ct);
+        var duration = probe.DurationSeconds;
         var master = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:7\n");
         for (var step = 0; step < rungs.Count; step++)
         {
@@ -47,8 +57,9 @@ public static class Conversion
                 "-f", "hls", "-hls_time", $"{seconds}", "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4",
                 "-hls_fmp4_init_filename", "init.mp4", "-hls_segment_filename", Path.Combine(folder, "seg%05d.m4s"), Path.Combine(folder, "index.m3u8")],
                 ct, Percent(progress, duration, step, rungs.Count));
+            if (rungFinished is not null) await rungFinished(folder);
             var factor = (double)scaled / shortSide;
-            master.Append($"#EXT-X-STREAM-INF:BANDWIDTH={(kbit * 11 / 10 + audio) * 1000},RESOLUTION={(int)Math.Round(width * factor / 2) * 2}x{(int)Math.Round(height * factor / 2) * 2}\nr{size}/index.m3u8\n");
+            master.Append($"#EXT-X-STREAM-INF:BANDWIDTH={(kbit * 11 / 10 + (probe.HasAudio ? audio : 0)) * 1000},RESOLUTION={(int)Math.Round(width * factor / 2) * 2}x{(int)Math.Round(height * factor / 2) * 2}\nr{size}/index.m3u8\n");
         }
         await File.WriteAllTextAsync(Path.Combine(output, HlsLayout.MasterPlaylist), master.ToString(), ct);
         return rungs.Count;
@@ -64,10 +75,6 @@ public static class Conversion
 
     private static Action<double> Percent(Action<int> progress, double duration, int step, int steps) =>
         done => progress((int)((step + (duration > 0 ? Math.Clamp(done / duration, 0, 1) : 0)) * 100 / steps));
-
-    private static async Task<double> DurationAsync(string file, CancellationToken ct) => double.TryParse(
-        (await RunAsync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file], ct)).Trim(),
-        System.Globalization.CultureInfo.InvariantCulture, out var seconds) ? seconds : 0;
 
     private static async Task<string> RunAsync(string program, string[] arguments, CancellationToken ct, Action<double>? progress = null)
     {

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unveröffentlicht — Verteilter Transcoder, Paket P3 (Grundlagen für Tempo)
+
+- Je Quellversion ein Download: Der Worker hält Quelldateien in einem Cache (Alters- und Größengrenze, nie in Benutzung befindliche Dateien entfernt); die zweite Stufe eines WMV-Films lädt nichts erneut.
+- Ein einziger ffprobe-Aufruf mit JSON-Ausgabe; Titelbilder zählen nicht als Videospur; Quellen ohne Ton erhalten keine Audio-Bandbreite in der Master-Playlist.
+- Fertige Stufen werden schon während der nächsten Kodierung hochgeladen (bis zu vier gleichzeitig, `WORKER_UPLOAD_PARALLELISM`); die Master-Playlist kommt zuletzt.
+- Ein fehlgeschlagenes Vorschaubild verhindert die abspielbare MP4 nicht mehr.
+- Neue Einstellungen: `WORKER_NAME`, `WORKER_MAX_JOBS`, `WORKER_CACHE_SIZE_GB`, `WORKER_MIN_FREE_DISK_GB`. Bei zu wenig freiem Platz übernimmt der Worker keine neuen Aufträge.
+- Das Fortschrittsmelden ist von FFmpeg entkoppelt (eigene Schleife alle 5 s, verlängert die Lease).
+
 ## Unveröffentlicht — Verteilter Transcoder, Paket P2 (Docker-Worker über die API)
 
 - Der Docker-Konverter holt Aufträge über die Portal-API, registriert sich selbst und braucht weder Portalvolume noch Storage-Schlüssel.

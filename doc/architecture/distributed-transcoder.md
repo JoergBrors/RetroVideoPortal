@@ -42,6 +42,18 @@ defekte Datei, Löschen, Worker-Neustart. Nicht geprüft: Azure-Storage, Upload 
 
 Offen aus P2: Ausgaben abgebrochener Versuche bleiben bis zum Löschen des Videos liegen; `WORKER_NAME`, `WORKER_MAX_JOBS` und Cache-Grenzen folgen mit P3.
 
+## P3: Grundlagen für Tempo
+
+Umgesetzt: Quell-Cache (Schlüssel aus Speicherort ohne SAS und ETag), ein ffprobe-Aufruf, parallele Uploads fertiger Stufen,
+entkoppelte Fortschrittsmeldung, Platzprüfung vor der Übernahme, Laufzeiten je Auftrag im Worker-Log
+(`DownloadSeconds`, `EncodedAtSeconds`, `TotalSeconds`).
+
+Messung, nur Beobachtung: Mit den synthetischen Testfilmen (20 s 720p MP4, 15 s 480p WMV; drei CPUs, lokaler Azurite) lagen
+die HLS-Aufträge bei 12 s und 3 s. Der Download war unter einer Sekunde, daher zeigt der Lauf den Gewinn durch den Cache
+nur als `Cached True`, nicht in Sekunden. Ein Vorher-Nachher-Vergleich mit echten Filmen steht aus (P7).
+
+Offen: Upload-Rückstau gegenüber der Kodierung wird noch nicht gemeldet; Mehrstufen-Kodierung in einem Prozess folgt in P4.
+
 ## Entscheidungen
 
 - Jobs und Worker liegen als JSON-Dokument mit ETag in Azure Table Storage; keine zusätzliche Infrastruktur.
