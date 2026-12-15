@@ -1,5 +1,13 @@
 # Changelog
 
+## Unveröffentlicht — Verteilter Transcoder, Paket P7 (Statusanzeige und Empfehlungen)
+
+- Der Worker meldet zusätzlich Phase (Downloading, Analyzing, CreatingPlayableMp4, EncodingHls, UploadingSegments, Validating) und einen kurzen Detailtext (Encoder, hochgeladene Segmente). Der Server entfernt Steuerzeichen und kürzt auf 40/200 Zeichen.
+- Die Videobibliothek zeigt für laufende Aufträge Statusname, Worker, Detail, Laufzeit, Versuch und eine als „geschätzt“ gekennzeichnete Restzeit. Die Restzeit entsteht nur bei laufender Kodierung aus dem gemessenen Verhältnis von Fortschritt zu Laufzeit (ab 5 % und 10 s).
+- „Bereit“ und der Abschluss der Fortschrittsanzeige kommen weiterhin ausschließlich aus dem veröffentlichten Dateistatus; Auftragsdaten ergänzen ihn nur.
+- Adminseite: Abschnitt „Empfehlungen“ aus Benchmarks und Laufzeiten abgeschlossener Aufträge. Ohne Messwerte gibt es keine Empfehlung; nichts wird automatisch geändert.
+- Nicht in Docker geprüft: die neue Anzeige gegen einen laufenden Stack; Tests mit synthetischen Daten (156 Tests grün).
+
 ## Unveröffentlicht — Verteilter Transcoder, Paket P6 (externe Worker)
 
 - `rvp-worker` als Kommandozeile: `register`, `run`, `status`, `doctor`, `benchmark`, `unregister`, `version`. Registrierung nur über HTTPS (Klartext nur mit `--allow-insecure-localhost` für localhost); der Code ist einmalig, der Schlüssel liegt im Schlüsselspeicher des Systems (Windows DPAPI, macOS-Schlüsselbund, Linux Secret Service, sonst Datei mit Modus 0600) und nie in der Konfigurationsdatei oder im Protokoll.

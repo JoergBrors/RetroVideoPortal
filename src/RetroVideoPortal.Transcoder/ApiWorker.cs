@@ -129,8 +129,10 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
         var path = $"jobs/{claim.JobId}";
         var token = new { fencingToken = claim.FencingToken };
         var percent = 0;
+        var phase = "Downloading";
+        var detail = "";
         using var done = new CancellationTokenSource();
-        var reporting = ReportLoopAsync(path, claim, () => Volatile.Read(ref percent), limit, done.Token);
+        var reporting = ReportLoopAsync(path, claim, () => Volatile.Read(ref percent), () => (Volatile.Read(ref phase), Volatile.Read(ref detail)), limit, done.Token);
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
@@ -148,8 +150,10 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
             using var source = await _cache.AcquireAsync(SourceCache.Key(credentials.SourceUrl, job.SourceETag), MediaFormats.Extension(job.SourceBlob),
                 partial => sourceUrl.DownloadToAsync(partial, new BlobDownloadToOptions { Conditions = new BlobRequestConditions { IfMatch = new ETag($"\"{job.SourceETag}\"") } }, limit.Token), limit.Token);
             var downloaded = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+            Volatile.Write(ref phase, "Analyzing");
 
             var probe = await Conversion.ProbeAsync(source.Path, limit.Token);
+            var mediaInfo = $"{probe.Width}x{probe.Height}";
             var output = work.CreateSubdirectory("out").FullName;
             var container = new BlobContainerClient(credentials.OutputUrl, options);
             var uploads = new List<Task>();
@@ -164,6 +168,8 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
             }
             var encoder = Encoders.Cpu;
             var mode = "playable";
+            Volatile.Write(ref phase, claim.JobType == "mp4" ? "CreatingPlayableMp4" : "EncodingHls");
+            Volatile.Write(ref detail, $"Quelle {mediaInfo}; Cache {(source.WasCached ? "Treffer" : "Download")}");
             if (claim.JobType == "mp4") await Conversion.CreatePlayableAsync(source.Path, output, probe, x => Volatile.Write(ref percent, x), limit.Token);
             else
             {
@@ -174,6 +180,7 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
                 while (!encoding.IsCompleted)
                 {
                     await Task.WhenAny(encoding, Task.Delay(TimeSpan.FromSeconds(2), limit.Token));
+                    Volatile.Write(ref detail, $"{hlsOptions.Encoder}; {sent.Count} Segmente hochgeladen");
                     foreach (var folder in Directory.Exists(output) ? Directory.EnumerateDirectories(output) : [])
                         foreach (var segment in Directory.EnumerateFiles(folder, "seg*.m4s").OrderBy(x => x, StringComparer.Ordinal).SkipLast(1))
                             if (!encoding.IsCompleted && sent.Add(segment)) uploads.Add(UploadAsync(segment));
@@ -182,12 +189,15 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
                 (encoder, mode) = (result.Encoder, result.Mode);
             }
             var encoded = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+            Volatile.Write(ref phase, "UploadingSegments");
+            Volatile.Write(ref detail, $"{encoder}; Restdateien werden hochgeladen");
             // Alles Übrige, die Master-Playlist zuletzt: erst danach ist die Ausgabe vollständig.
             var rest = Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories).Where(x => !sent.Contains(x))
                 .OrderBy(x => x.EndsWith(HlsLayout.MasterPlaylist, StringComparison.Ordinal)).ToList();
             await Task.WhenAll(uploads);
             await Task.WhenAll(rest.Where(x => !x.EndsWith(HlsLayout.MasterPlaylist, StringComparison.Ordinal)).Select(UploadAsync));
             foreach (var master in rest.Where(x => x.EndsWith(HlsLayout.MasterPlaylist, StringComparison.Ordinal))) await UploadAsync(master);
+            Volatile.Write(ref phase, "Validating");
             using (await ExpectAsync(await SendAsync($"{path}/complete", token, limit.Token))) { }
             Console.WriteLine($"Job.Completed {claim.JobId} Type {claim.JobType} Encoder {encoder} Mode {mode} Cached {source.WasCached} DownloadSeconds {downloaded.TotalSeconds:F0} EncodedAtSeconds {encoded.TotalSeconds:F0} TotalSeconds {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds:F0}");
         }
@@ -208,14 +218,14 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
     }
 
     // Meldet unabhängig von FFmpeg und verlängert dabei die Lease; verliert der Worker sie, bricht er ab.
-    private async Task ReportLoopAsync(string path, Claim claim, Func<int> percent, CancellationTokenSource job, CancellationToken done)
+    private async Task ReportLoopAsync(string path, Claim claim, Func<int> percent, Func<(string Phase, string Detail)> state, CancellationTokenSource job, CancellationToken done)
     {
         while (true)
         {
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(5), done);
-                using var response = await SendAsync($"{path}/progress", new { fencingToken = claim.FencingToken, stage = claim.JobType, progress = percent() }, done);
+                using var response = await SendAsync($"{path}/progress", new { fencingToken = claim.FencingToken, stage = claim.JobType, progress = percent(), phase = state().Phase, detail = state().Detail }, done);
                 if (response?.StatusCode == HttpStatusCode.Conflict) { job.Cancel(); return; }
             }
             catch (OperationCanceledException) { return; }

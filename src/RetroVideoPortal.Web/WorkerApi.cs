@@ -7,7 +7,7 @@ public sealed record JobClaimRequest(string[]? JobTypes);
 public sealed record BenchmarkRequest(double Score);
 public sealed record WorkerRegisterRequest(string WorkerId, string Code);
 public sealed record WorkerHeartbeatRequest(string? Platform, string? Version, string? Encoders, string? Name = null);
-public sealed record JobReportRequest(long FencingToken, string? Stage, int Progress);
+public sealed record JobReportRequest(long FencingToken, string? Stage, int Progress, string? Phase = null, string? Detail = null);
 public sealed record JobFailRequest(long FencingToken, string? Error, bool Retry);
 public sealed record JobTokenRequest(long FencingToken);
 
@@ -124,7 +124,7 @@ public static class WorkerApi
 
     private static async Task<TranscodeJob?> ReportAsync(string id, string workerId, JobReportRequest request, TranscodeJobQueue queue, TranscodePublisher? publisher, CancellationToken ct)
     {
-        var job = await queue.ReportAsync(id, workerId, request.FencingToken, request.Stage ?? "", request.Progress, ct);
+        var job = await queue.ReportAsync(id, workerId, request.FencingToken, request.Stage ?? "", request.Progress, ct, request.Phase ?? "", request.Detail ?? "");
         if (job is not null && publisher is not null) await publisher.WriteStatusAsync(job, ct);
         return job;
     }

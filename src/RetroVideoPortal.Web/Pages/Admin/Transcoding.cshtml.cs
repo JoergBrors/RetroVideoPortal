@@ -24,6 +24,7 @@ public sealed class TranscodingModel(TranscodeSettingsService settings, WorkerRe
     public IReadOnlyList<TranscodeJob> Jobs { get; private set; } = [];
     public TranscodeStatistics Stats { get; private set; } = TranscodeStatistics.From([], [], DateTimeOffset.UtcNow);
     public IReadOnlyList<string> Hints { get; private set; } = [];
+    public IReadOnlyList<string> Recommendations { get; private set; } = [];
     public RegistrationTicket? NewWorker { get; private set; }
     public DateTimeOffset Now => time.GetUtcNow();
     public IReadOnlyList<string> KnownEncoders { get; } = ["auto", Infrastructure.Workers.Encoders.Cpu, .. Infrastructure.Workers.Encoders.HardwarePreference];
@@ -41,6 +42,7 @@ public sealed class TranscodingModel(TranscodeSettingsService settings, WorkerRe
         Jobs = await queue.ListAsync();
         Stats = TranscodeStatistics.From(Jobs, Workers, Now);
         Hints = TranscodeDiagnostics.Hints(ApiEnabled, Settings, Jobs, Workers, Now);
+        Recommendations = TranscodeRecommendations.From(Settings, Jobs, Workers);
     }
 
     private async Task<IActionResult> SaveAsync(string section, Func<TranscodeSettings, TranscodeSettings> change)

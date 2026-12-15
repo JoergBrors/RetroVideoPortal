@@ -7,7 +7,7 @@ using RetroVideoPortal.Infrastructure.Storage;
 
 namespace RetroVideoPortal.Web.Pages.Videos;
 
-public sealed class IndexModel(IPortalStore store, BlobVideoStorage blobs, DescriptionBatchService batches, IConfiguration configuration, HlsService hls) : PageModel
+public sealed class IndexModel(IPortalStore store, BlobVideoStorage blobs, DescriptionBatchService batches, IConfiguration configuration, HlsService hls, RetroVideoPortal.Infrastructure.Workers.TranscodeJobQueue queue, RetroVideoPortal.Infrastructure.Workers.WorkerRegistry registry) : PageModel
 {
     public string StorageLocation => string.Equals(configuration["Storage:AuthMode"], "Entra", StringComparison.OrdinalIgnoreCase)
         ? $"Azure Storage ({configuration["Storage:AccountName"]})"
@@ -20,7 +20,16 @@ public sealed class IndexModel(IPortalStore store, BlobVideoStorage blobs, Descr
         var owner = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
         Videos = await store.ListVideosAsync(owner, includeArchived: true);
         if (hls.Enabled)
-            foreach (var video in Videos) Conversions[video.Id] = await hls.GetConversionAsync(video.BlobName, HttpContext.RequestAborted);
+        {
+            var jobs = RetroVideoPortal.Infrastructure.Workers.TranscodeStatusView.ForVideos(
+                await queue.ListAsync(HttpContext.RequestAborted), await registry.ListAsync(HttpContext.RequestAborted), DateTimeOffset.UtcNow);
+            foreach (var video in Videos)
+            {
+                var status = await hls.GetConversionAsync(video.BlobName, HttpContext.RequestAborted);
+                if (!status.Final && jobs.TryGetValue(video.BlobName, out var info)) status = status with { Text = info.Text, Percent = info.Percent ?? status.Percent };
+                Conversions[video.Id] = status;
+            }
+        }
         Descriptions = (await batches.ListAsync(owner, HttpContext.RequestAborted)).ToDictionary(job => job.VideoId);
     }
     public async Task<IActionResult> OnPostApplyDescriptionAsync(string videoId, CancellationToken ct)

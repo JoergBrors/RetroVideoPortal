@@ -348,13 +348,17 @@ static bool TryDecodeImages(DescribeImagesRequest request, out List<byte[]> imag
 var videosApi = UploaderGroup("/api/videos");
 
 // Stand der Konvertierung für die eigene Videobibliothek.
-videosApi.MapGet("/conversion", async (HttpContext http, IPortalStore store, HlsService hls, CancellationToken ct) =>
+videosApi.MapGet("/conversion", async (HttpContext http, IPortalStore store, HlsService hls, TranscodeJobQueue queue, WorkerRegistry registry, CancellationToken ct) =>
 {
     var result = new List<object>();
+    var jobs = hls.Enabled ? TranscodeStatusView.ForVideos(await queue.ListAsync(ct), await registry.ListAsync(ct), DateTimeOffset.UtcNow) : [];
     if (hls.Enabled)
         foreach (var video in await store.ListVideosAsync(OwnerId(http), includeArchived: true, ct))
         {
             var status = await hls.GetConversionAsync(video.BlobName, ct);
+            // Auftragsdaten (Worker, Phase, Geschwindigkeit) ergänzen den Dateistatus, ersetzen ihn nie: Bereit gilt erst nach Veröffentlichung.
+            if (!status.Final && jobs.TryGetValue(video.BlobName, out var info))
+                status = status with { Text = info.Text, Percent = info.Percent ?? status.Percent };
             result.Add(new { id = video.Id, status.Text, status.Percent, status.Final });
         }
     http.Response.Headers.CacheControl = "no-store";

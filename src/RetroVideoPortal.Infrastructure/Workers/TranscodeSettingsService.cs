@@ -129,3 +129,38 @@ public static class TranscodeDiagnostics
         return hints;
     }
 }
+
+/// <summary>
+/// Empfehlungen ausschließlich aus gemessenen Werten (Benchmarks der Worker, Laufzeiten abgeschlossener Aufträge).
+/// Sie ändern nichts selbst; ohne Messwerte gibt es keine Empfehlung.
+/// </summary>
+public static class TranscodeRecommendations
+{
+    public static IReadOnlyList<string> From(TranscodeSettings settings, IReadOnlyCollection<TranscodeJob> jobs, IReadOnlyCollection<WorkerRecord> workers)
+    {
+        var result = new List<string>();
+        var active = workers.Where(w => !w.Revoked && w.Enabled).ToList();
+        var measured = active.Where(w => w.BenchmarkScore > 0).OrderByDescending(w => w.BenchmarkScore).ToList();
+        if (measured.Count == 0) { result.Add("Keine Benchmarks vorhanden: „rvp-worker benchmark“ auf dem jeweiligen Rechner ausführen, um Empfehlungen zu erhalten."); return result; }
+        var best = measured[0];
+        var local = measured.FirstOrDefault(w => w.IsLocal);
+        if (local is not null && !best.IsLocal && best.BenchmarkScore >= local.BenchmarkScore * 1.5)
+        {
+            result.Add($"Gemessen: {best.Name} erreichte {best.BenchmarkScore:F2} Videosekunden je Sekunde, der lokale Worker {local.BenchmarkScore:F2}. " +
+                (settings.Mode == WorkerMode.Local ? "Die Betriebsart „Lokal“ nutzt ihn nicht; „Hybrid“ mit der Strategie „Schnellster“ käme in Frage." : "Die Strategie „Schnellster“ bevorzugt ihn."));
+        }
+        var runtimes = jobs.Where(j => j is { State: TranscodeJobState.Completed, JobType: "hls", StartedUtc: not null, CompletedUtc: not null, AssignedWorkerId.Length: > 0 })
+            .GroupBy(j => j.AssignedWorkerId).Where(g => g.Count() >= 3)
+            .ToDictionary(g => g.Key, g => (Count: g.Count(), Seconds: g.Average(j => (j.CompletedUtc!.Value - j.StartedUtc!.Value).TotalSeconds)));
+        if (runtimes.Count >= 2)
+        {
+            var names = workers.ToDictionary(w => w.WorkerId, w => w.Name);
+            var fastest = runtimes.OrderBy(x => x.Value.Seconds).First();
+            var slowest = runtimes.OrderByDescending(x => x.Value.Seconds).First();
+            if (slowest.Value.Seconds >= fastest.Value.Seconds * 1.5)
+                result.Add($"Gemessen: Aufträge auf {names.GetValueOrDefault(fastest.Key, "?")} liefen im Mittel {fastest.Value.Seconds:F0} s ({fastest.Value.Count} Aufträge), auf {names.GetValueOrDefault(slowest.Key, "?")} {slowest.Value.Seconds:F0} s ({slowest.Value.Count} Aufträge). Die Videos können sich unterscheiden.");
+        }
+        if (result.Count == 0) result.Add("Aus den vorhandenen Messwerten ergibt sich keine Empfehlung.");
+        return result;
+    }
+}

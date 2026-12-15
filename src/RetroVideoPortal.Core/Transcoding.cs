@@ -9,7 +9,7 @@ public sealed record TranscodeJob(
     string AssignedWorkerId = "", int Attempt = 0, DateTimeOffset? LeaseExpiresUtc = null, long FencingToken = 0,
     string ConfigurationSnapshot = "", int Progress = 0, string Stage = "",
     DateTimeOffset? StartedUtc = null, DateTimeOffset? CompletedUtc = null, string LastError = "", string OutputGeneration = "",
-    string JobType = "hls", int ConfigurationVersion = 0, string PinnedWorkerId = "", string Detail = "")
+    string JobType = "hls", int ConfigurationVersion = 0, string PinnedWorkerId = "", string Detail = "", string Phase = "")
 {
     public bool IsActive => State is TranscodeJobState.Assigned or TranscodeJobState.Running;
     public bool IsClaimable(DateTimeOffset now) =>
@@ -31,7 +31,7 @@ public static class TranscodeJobTransitions
         return job with
         {
             State = TranscodeJobState.Assigned, AssignedWorkerId = workerId, Attempt = job.Attempt + 1, FencingToken = token,
-            LeaseExpiresUtc = now + lease, Progress = 0, Stage = "", StartedUtc = now, LastError = "",
+            LeaseExpiresUtc = now + lease, Progress = 0, Stage = "", Phase = "", Detail = "", StartedUtc = now, LastError = "",
             OutputGeneration = $"{job.JobId}-{token}"
         };
     }
@@ -56,11 +56,14 @@ public static class TranscodeJobTransitions
     public static TranscodeJob? Renew(TranscodeJob job, string workerId, long token, DateTimeOffset now, TimeSpan lease) =>
         !Holds(job, workerId, token, now) ? null : job with { LeaseExpiresUtc = now + lease };
 
-    public static TranscodeJob? Report(TranscodeJob job, string workerId, long token, DateTimeOffset now, TimeSpan lease, string stage, int progress) =>
+    public static TranscodeJob? Report(TranscodeJob job, string workerId, long token, DateTimeOffset now, TimeSpan lease, string stage, int progress, string phase = "", string detail = "") =>
         !Holds(job, workerId, token, now) ? null : job with
         {
-            State = TranscodeJobState.Running, Stage = stage.Length > 50 ? stage[..50] : stage, Progress = Math.Clamp(progress, 0, 99), LeaseExpiresUtc = now + lease
+            State = TranscodeJobState.Running, Stage = stage.Length > 50 ? stage[..50] : stage, Progress = Math.Clamp(progress, 0, 99), LeaseExpiresUtc = now + lease,
+            Phase = Clip(phase, 40), Detail = Clip(detail, 200)
         };
+
+    private static string Clip(string value, int max) => new string(value.Where(c => !char.IsControl(c)).Take(max).ToArray());
 
     public static TranscodeJob? Complete(TranscodeJob job, string workerId, long token, DateTimeOffset now) =>
         !Holds(job, workerId, token, now) ? null : job with

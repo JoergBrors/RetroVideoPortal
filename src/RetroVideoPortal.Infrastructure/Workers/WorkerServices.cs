@@ -159,8 +159,8 @@ public sealed class TranscodeJobQueue(IDocumentStore<TranscodeJob> store, TimePr
         ApplyAsync(jobId, job => TranscodeJobTransitions.Start(job, workerId, token, time.GetUtcNow(), Lease), ct);
     public Task<TranscodeJob?> RenewAsync(string jobId, string workerId, long token, CancellationToken ct = default) =>
         ApplyAsync(jobId, job => TranscodeJobTransitions.Renew(job, workerId, token, time.GetUtcNow(), Lease), ct);
-    public Task<TranscodeJob?> ReportAsync(string jobId, string workerId, long token, string stage, int progress, CancellationToken ct = default) =>
-        ApplyAsync(jobId, job => TranscodeJobTransitions.Report(job, workerId, token, time.GetUtcNow(), Lease, stage, progress), ct);
+    public Task<TranscodeJob?> ReportAsync(string jobId, string workerId, long token, string stage, int progress, CancellationToken ct = default, string phase = "", string detail = "") =>
+        ApplyAsync(jobId, job => TranscodeJobTransitions.Report(job, workerId, token, time.GetUtcNow(), Lease, stage, progress, phase, detail), ct);
     public Task<TranscodeJob?> CompleteAsync(string jobId, string workerId, long token, CancellationToken ct = default) =>
         ApplyAsync(jobId, job => TranscodeJobTransitions.Complete(job, workerId, token, time.GetUtcNow()), ct);
     public Task<TranscodeJob?> FailAsync(string jobId, string workerId, long token, string error, bool retry, CancellationToken ct = default) =>

@@ -225,6 +225,8 @@
 
     case "diagnostics":
         <section class="box">
+            <h2>Empfehlungen (aus Messwerten, werden nie automatisch angewendet)</h2>
+            <ul>@foreach (var item in Model.Recommendations) { <li>@item</li> }</ul>
             <h2>Diagnose</h2>
             <ul>@foreach (var hint in Model.Hints) { <li>@hint</li> }@if (Model.Hints.Count == 0) { <li>Worker-API ausgeschaltet.</li> }</ul>
             <h3>Wirksame Konfiguration</h3>
