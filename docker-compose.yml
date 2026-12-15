@@ -13,6 +13,8 @@ services:
       Workers__AzureEnabled: ${HLS_AZURE_ENABLED:-true}
       Workers__Mode: ${WORKERS_MODE:-Local}
       Workers__BootstrapFile: /bootstrap/local-worker.json
+      # Vorab gebaute Worker-Dateien zum Herunterladen in der Adminseite (nur lesend).
+      Workers__AgentDirectory: /agents
       # Nur für externe Worker bei lokalem Storage: von außen erreichbare Adresse des Blob-Dienstes (kein localhost, kein Docker-Name).
       Workers__TransferEndpoint: ${WORKERS_TRANSFER_ENDPOINT:-}
       Workers__JobTimeoutMinutes: ${HLS_TIMEOUT_MINUTES:-180}
@@ -81,6 +83,7 @@ services:
     volumes:
       - portal-data:/data
       - worker-bootstrap:/bootstrap
+      - ${WORKER_AGENT_DIRECTORY:-./artifacts/worker}:/agents:ro
     depends_on:
       azurite:
         condition: service_healthy

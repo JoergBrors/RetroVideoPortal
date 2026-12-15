@@ -48,6 +48,9 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
     private readonly bool _multiRendition = !string.Equals(Environment.GetEnvironmentVariable("WORKER_HLS_MODE"), "sequential", StringComparison.OrdinalIgnoreCase);
     private readonly string _vaapiDevice = Environment.GetEnvironmentVariable("WORKER_VAAPI_DEVICE") ?? "/dev/dri/renderD128";
     private List<string> _working = [Encoders.Cpu];
+    private int _active;
+    private string? _problem;
+    private SystemMetrics? _metrics;
     private readonly SemaphoreSlim _registering = new(1, 1);
     private WorkerIdentity? _identity;
 
@@ -62,10 +65,22 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
         foreach (var partial in Directory.EnumerateFiles(Path.Combine(workDirectory, "cache"), "*.part")) File.Delete(partial);
         // Der zweite Kanal nimmt nur die schnelle MP4, damit sie nicht hinter einer langen Konvertierung wartet.
         // Echte Probeläufe statt Annahmen; ohne Treiber oder Gerät bleibt die CPU.
-        _working = await Conversion.DetectEncodersAsync(_vaapiDevice, ct);
+        try { _working = await Conversion.DetectEncodersAsync(_vaapiDevice, ct); }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            // Ohne ffmpeg kann der Agent keine Aufträge bearbeiten; er meldet sich trotzdem, damit das Portal den Grund zeigt.
+            _problem = "ffmpeg/ffprobe nicht gefunden (FFMPEG_PATH oder register --ffmpeg setzen)";
+            _working = [];
+            Console.Error.WriteLine($"Worker.ToolsMissing {_problem}");
+        }
         Console.WriteLine($"Worker.Encoders {string.Join(',', _working)} Selected {Encoders.Choose(_requestedEncoder, _working)}");
-        var loops = new List<Task> { HeartbeatLoopAsync(ct), ClaimLoopAsync(["mp4"], ct) };
-        for (var slot = 0; slot < _maxJobs; slot++) loops.Add(ClaimLoopAsync(["hls", "mp4"], ct));
+        _metrics = new SystemMetrics(workDirectory, () => Volatile.Read(ref _active), _maxJobs, CacheMegabytes);
+        var loops = new List<Task> { HeartbeatLoopAsync(ct) };
+        if (_problem is null)
+        {
+            loops.Add(ClaimLoopAsync(["mp4"], ct));
+            for (var slot = 0; slot < _maxJobs; slot++) loops.Add(ClaimLoopAsync(["hls", "mp4"], ct));
+        }
         await Task.WhenAll(loops);
     }
 
@@ -75,7 +90,7 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
         {
             try
             {
-                using var response = await SendAsync("heartbeat", new { platform = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, version = "1", encoders = string.Join(',', _working), name = _name }, ct);
+                using var response = await SendAsync("heartbeat", new { platform = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, version = "1", encoders = string.Join(',', _working), name = _name, metrics = _metrics?.Sample() with { Problem = _problem } }, ct);
                 // Für den Container-Healthcheck.
                 if (response?.IsSuccessStatusCode == true)
                 {
@@ -119,10 +134,17 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
         }
     }
 
+    private double? CacheMegabytes()
+    {
+        try { return Directory.EnumerateFiles(Path.Combine(workDirectory, "cache")).Sum(f => new FileInfo(f).Length) / 1048576.0; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     private long FreeBytes() { try { return new DriveInfo(workDirectory).AvailableFreeSpace; } catch (ArgumentException) { return long.MaxValue; } }
 
     private async Task RunJobAsync(Claim claim, CancellationToken stopping)
     {
+        Interlocked.Increment(ref _active);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(stopping);
         limit.CancelAfter(_timeout);
         var work = Directory.CreateDirectory(Path.Combine(workDirectory, $"job-{claim.JobId}-{claim.FencingToken}"));
@@ -213,6 +235,7 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
         {
             done.Cancel();
             await reporting;
+            Interlocked.Decrement(ref _active);
             work.Delete(recursive: true);
         }
     }

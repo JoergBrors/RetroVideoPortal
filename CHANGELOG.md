@@ -1,5 +1,13 @@
 # Changelog
 
+## Unveröffentlicht — Agent-Download und Betriebswerte
+
+- Adminseite „Worker“: Agent-Dateien je Plattform herunterladen (Größe, SHA-256, nur bekannte Plattformkennungen), fertiger `register`-Befehl nach dem Anlegen.
+- Heartbeat meldet CPU, RAM, freien Platz, Cache, Aufträge und Laufzeit; das Portal begrenzt die Werte auf plausible Bereiche und zeigt Nichtmessbares als „n/v“.
+- Fehlt ffmpeg, bricht der Agent nicht mehr mit Stacktrace ab, sondern meldet das Problem ans Portal und nimmt keine Aufträge an.
+- Compose: `./artifacts/worker` wird nur lesend nach `/agents` im Portal eingebunden.
+- Getestet: Windows-Agent (x64, nativ auf diesem Rechner) gegen einen Wegwerf-Stack: Registrierung, Heartbeat mit echten Messwerten, Problemmeldung bei fehlendem ffmpeg, Abmelden. Nicht getestet: die Download-Schaltfläche im Browser (Admin-Anmeldung braucht ein interaktives Terminal), Auftragsbearbeitung auf Windows (kein ffmpeg installiert; es wurde nichts installiert).
+
 ## Unveröffentlicht — Verteilter Transcoder, Paket P8 (Abschluss)
 
 - Neu: `doc/worker.md` (Installation, Voraussetzungen, Register/Run/Benchmark, Skripte, Schlüsselspeicher, bekannte Grenzen), Abschnitte P6–P8 in der Architekturdoku, ADR-020 bis ADR-028, README-Verweise.

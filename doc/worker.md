@@ -33,6 +33,19 @@ Zurück zum alten Verhalten: `docker compose -f docker-compose.yml -f docker-com
 - Plattformen (self-contained, kein .NET nötig): `linux-x64`, `linux-arm64`, `osx-arm64`, `osx-x64`, `win-x64`, `win-arm64`.
   Bauen: `scripts/worker/publish.ps1` oder `publish.sh` (Ergebnis unter `artifacts/worker/<RID>`).
 
+### Download über die Oberfläche
+
+Admin → *Videokonvertierung* → *Worker* → „Worker-Agent herunterladen“. Dort stehen die vorab gebauten Dateien (`scripts/worker/publish.*`) mit Größe und SHA-256.
+Das Portal liest sie nur lesend aus `Workers:AgentDirectory` (im Compose-Stack `./artifacts/worker`, änderbar mit `WORKER_AGENT_DIRECTORY`). Ohne Dateien zeigt die Seite einen Hinweis.
+Nach dem Anlegen eines Workers zeigt die Seite den fertigen `register`-Befehl mit Portal-Adresse, Worker-ID und einmaligem Code.
+Der Agent selbst enthält keine Geheimnisse; erst der Code verbindet ihn.
+
+### Betriebswerte im Portal
+
+Jeder Heartbeat enthält gemessene Werte: CPU-Auslastung des Systems (Linux, Windows), RAM gesamt/frei (Linux, Windows), freier Plattenplatz, Cachegröße, laufende Aufträge, Laufzeit. Was auf einem System nicht messbar ist
+(z. B. CPU und freier RAM unter macOS), erscheint als „n/v“, nie als 0. Fehlt ffmpeg, startet der Agent trotzdem, meldet „ffmpeg/ffprobe nicht gefunden“ und nimmt keine Aufträge an.
+Im Container zeigt Linux die Werte des Docker-Hosts (CPU/RAM), nicht die Container-Grenzen.
+
 ### Einrichtung
 
 1. Admin → *Videokonvertierung* → *Worker* → Worker anlegen. Der **einmalige Registrierungscode** wird nur dort einmal angezeigt.

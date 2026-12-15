@@ -87,8 +87,8 @@ public sealed class WorkerRegistry(IDocumentStore<WorkerRecord> store, TimeProvi
     public Task<bool> SetBenchmarkAsync(string workerId, double score, CancellationToken ct = default) =>
         ChangeAsync(workerId, x => x with { BenchmarkScore = double.IsFinite(score) ? Math.Clamp(score, 0, 1000) : 0 }, ct);
 
-    public Task<bool> HeartbeatAsync(string workerId, string platform, string version, string encoders, CancellationToken ct = default, string? name = null) =>
-        ChangeAsync(workerId, x => x with { Name = name is { Length: > 0 and <= 60 } ? name : x.Name, Platform = Cut(platform), Version = Cut(version), Encoders = Cut(encoders), LastHeartbeatUtc = time.GetUtcNow() }, ct);
+    public Task<bool> HeartbeatAsync(string workerId, string platform, string version, string encoders, CancellationToken ct = default, string? name = null, WorkerMetrics? metrics = null) =>
+        ChangeAsync(workerId, x => x with { Metrics = metrics?.Sanitize(time.GetUtcNow()) ?? x.Metrics, Name = name is { Length: > 0 and <= 60 } ? name : x.Name, Platform = Cut(platform), Version = Cut(version), Encoders = Cut(encoders), LastHeartbeatUtc = time.GetUtcNow() }, ct);
 
     public async Task<bool> ChangeAsync(string workerId, Func<WorkerRecord, WorkerRecord> change, CancellationToken ct = default)
     {

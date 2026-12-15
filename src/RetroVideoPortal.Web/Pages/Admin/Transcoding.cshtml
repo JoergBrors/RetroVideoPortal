@@ -115,17 +115,27 @@
             <h2>Worker</h2>
             @if (Model.NewWorker is { } created)
             {
-                <div class="notice" role="alert"><strong>Registrierungscode – nur jetzt sichtbar.</strong> Gültig bis @created.ExpiresUtc.ToString("u"), einmal einlösbar, nur über HTTPS.<br />Worker-ID: <code>@created.WorkerId</code><br />Code: <code>@created.Code</code></div>
+                <div class="notice" role="alert"><strong>Registrierungscode – nur jetzt sichtbar.</strong> Gültig bis @created.ExpiresUtc.ToString("u"), einmal einlösbar, nur über HTTPS.<br />Worker-ID: <code>@created.WorkerId</code><br />Code: <code>@created.Code</code><br />Befehl auf dem Zielrechner: <code>rvp-worker register --portal @Model.PortalAddress --worker-id @created.WorkerId --code @created.Code</code>, danach <code>rvp-worker doctor</code> und <code>rvp-worker run</code>.</div>
             }
             <div class="table-wrap"><table>
-                <thead><tr><th>Name</th><th>Art</th><th>Status</th><th>Plattform</th><th>Encoder</th><th>Benchmark</th><th>Letzter Kontakt</th><th>Aktion</th></tr></thead>
+                <thead><tr><th>Name</th><th>Art</th><th>Status</th><th>Plattform</th><th>Encoder</th><th>Benchmark</th><th>Betriebswerte (gemessen)</th><th>Letzter Kontakt</th><th>Aktion</th></tr></thead>
                 <tbody>
                 @foreach (var w in Model.Workers)
                 {
                     var state = w.Revoked ? "widerrufen" : !w.Enabled ? "deaktiviert" : w.Draining ? "läuft aus" : w.SecretHash.Length == 0 ? "nicht registriert" : TranscodeStatistics.IsOnline(w, Model.Now) ? "online" : "offline";
                     <tr>
                         <td>@w.Name</td><td>@(w.IsLocal ? "lokal" : "extern")</td><td class="@(state == "online" ? "ok" : state is "widerrufen" or "offline" ? "bad" : "")">@state</td>
-                        <td>@(w.Platform.Length > 0 ? w.Platform : "–")</td><td>@(w.Encoders.Length > 0 ? w.Encoders : "–")</td><td>@(w.BenchmarkScore > 0 ? $"{w.BenchmarkScore:0.0}× Echtzeit (gemessen)" : "–")</td><td>@Ago(w.LastHeartbeatUtc)</td>
+                        <td>@(w.Platform.Length > 0 ? w.Platform : "–")</td><td>@(w.Encoders.Length > 0 ? w.Encoders : "–")</td><td>@(w.BenchmarkScore > 0 ? $"{w.BenchmarkScore:0.0}× Echtzeit (gemessen)" : "–")</td>
+                        <td>@if (w.Metrics is { } m && TranscodeStatistics.IsOnline(w, Model.Now))
+                            {
+                                @if (m.Problem is { } problem) { <span class="bad">Achtung: @problem</span><br /> }
+                                <span>CPU @(m.CpuPercent is { } cpu ? $"{cpu:0}%" : "n/v") (@m.Cores Kerne)</span><br />
+                                <span>RAM @(m.MemoryAvailableMb is { } free && m.MemoryTotalMb is { } total ? $"{(total - free) / 1024.0:0.0} von {total / 1024.0:0.0} GB belegt" : "n/v")</span><br />
+                                <span>Platte frei @(m.DiskFreeGb is { } disk ? $"{disk} GB" : "n/v"); Cache @(m.CacheMb is { } cache ? $"{cache:0} MB" : "n/v")</span><br />
+                                <span>Aufträge @m.ActiveJobs von @m.MaxJobs; läuft seit @TimeSpan.FromSeconds(m.UptimeSeconds).ToString(m.UptimeSeconds >= 86400 ? @"d\.hh\:mm\:ss" : @"hh\:mm\:ss")</span>
+                            }
+                            else { <span class="muted">keine aktuellen Werte</span> }</td>
+                        <td>@Ago(w.LastHeartbeatUtc)</td>
                         <td>
                             @if (!w.Revoked)
                             {
@@ -136,7 +146,19 @@
                         </td>
                     </tr>
                 }
-                @if (Model.Workers.Count == 0) { <tr><td colspan="8" class="muted">Noch kein Worker. Der mitgelieferte Docker-Worker erscheint nach dem Start.</td></tr> }
+                @if (Model.Workers.Count == 0) { <tr><td colspan="9" class="muted">Noch kein Worker. Der mitgelieferte Docker-Worker erscheint nach dem Start.</td></tr> }
+                </tbody>
+            </table></div>
+            <h3>Worker-Agent herunterladen</h3>
+            <p class="muted">Eigenständige Programme ohne .NET-Installation; <code>ffmpeg</code> und <code>ffprobe</code> müssen auf dem Zielrechner vorhanden sein (werden nicht mitgeliefert oder installiert). Prüfsumme vor dem Start vergleichen.</p>
+            <div class="table-wrap"><table>
+                <thead><tr><th>System</th><th>Größe</th><th>SHA-256</th><th></th></tr></thead>
+                <tbody>
+                @foreach (var package in Model.AgentPackages)
+                {
+                    <tr><td>@package.Platform</td><td>@($"{package.Bytes / 1048576.0:0.0} MB")</td><td><code>@package.Sha256</code></td><td><a href="?handler=Agent&rid=@package.Rid">Herunterladen</a></td></tr>
+                }
+                @if (!Model.AgentPackages.Any()) { <tr><td colspan="4" class="muted">Keine Agent-Dateien gefunden. Mit <code>scripts/worker/publish.ps1</code> bauen und das Verzeichnis unter <code>Workers:AgentDirectory</code> bereitstellen.</td></tr> }
                 </tbody>
             </table></div>
             <h3>Externen Worker registrieren</h3>

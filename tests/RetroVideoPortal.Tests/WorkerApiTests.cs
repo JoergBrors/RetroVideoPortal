@@ -154,4 +154,23 @@ public sealed class WorkerApiTests
         await using var host = await StartAsync("Local", allowHttp: false);
         Assert.Equal(HttpStatusCode.Forbidden, (await ClaimAsync(host)).StatusCode);
     }
+
+    [Fact]
+    public async Task HeartbeatStoresSanitizedMetrics()
+    {
+        await using var host = await StartAsync("Hybrid");
+        await SignInAsync(host, isLocal: false);
+        var response = await host.Http.PostAsJsonAsync("/api/workers/v1/heartbeat", new
+        {
+            platform = "linux-x64", version = "1", encoders = "libx264",
+            metrics = new { cores = 8, cpuPercent = 250.0, memoryTotalMb = 16000, memoryAvailableMb = -5, diskFreeGb = 120, activeJobs = 1, maxJobs = 2, uptimeSeconds = 90, cacheMb = (double?)null }
+        });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var metrics = (await host.Registry.ListAsync()).Single().Metrics!;
+        Assert.Equal(100, metrics.CpuPercent);   // unplausible Werte werden begrenzt
+        Assert.Null(metrics.MemoryAvailableMb);  // negativ gilt als nicht gemessen
+        Assert.Equal(120, metrics.DiskFreeGb);
+        Assert.Null(metrics.CacheMb);
+        Assert.NotNull(metrics.SampledUtc);
+    }
 }

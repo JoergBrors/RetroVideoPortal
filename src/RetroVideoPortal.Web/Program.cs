@@ -69,6 +69,7 @@ builder.Services.AddSingleton<IDocumentStore<TranscodeJob>>(sp => new TableDocum
 builder.Services.AddSingleton<IDocumentStore<WorkerRecord>>(sp => new TableDocumentStore<WorkerRecord>(sp.GetRequiredService<TableServiceClient>(), "TranscodeWorkers"));
 builder.Services.AddSingleton<TranscodeJobQueue>();
 builder.Services.AddSingleton<WorkerRegistry>();
+builder.Services.AddSingleton(new AgentDownloads(builder.Configuration["Workers:AgentDirectory"] ?? Path.Combine(AppContext.BaseDirectory, "agents")));
 builder.Services.AddSingleton<TranscodeSettingsService>();
 if (workerApiEnabled)
 {

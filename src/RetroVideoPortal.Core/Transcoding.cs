@@ -87,7 +87,18 @@ public static class TranscodeJobTransitions
 public sealed record WorkerRecord(
     string WorkerId, string Name, DateTimeOffset CreatedUtc, string RegistrationCodeHash = "", DateTimeOffset? RegistrationExpiresUtc = null,
     string SecretHash = "", bool Enabled = true, bool Draining = false, bool Revoked = false,
-    string Platform = "", string Version = "", string Encoders = "", DateTimeOffset? LastHeartbeatUtc = null, bool IsLocal = false, double BenchmarkScore = 0);
+    string Platform = "", string Version = "", string Encoders = "", DateTimeOffset? LastHeartbeatUtc = null, bool IsLocal = false, double BenchmarkScore = 0, WorkerMetrics? Metrics = null);
+
+/// <summary>Vom Worker gemessene Betriebswerte; null heißt „auf dieser Plattform nicht messbar“, nie „0“.</summary>
+public sealed record WorkerMetrics(int Cores, double? CpuPercent, long? MemoryTotalMb, long? MemoryAvailableMb, long? DiskFreeGb, int ActiveJobs, int MaxJobs, long UptimeSeconds, double? CacheMb, DateTimeOffset? SampledUtc = null, string? Problem = null)
+{
+    /// <summary>Begrenzt auf plausible Werte, damit ein fehlerhafter Worker die Anzeige nicht verfälscht.</summary>
+    public WorkerMetrics Sanitize(DateTimeOffset now) => new(Math.Clamp(Cores, 0, 4096), Pct(CpuPercent), Pos(MemoryTotalMb), Pos(MemoryAvailableMb), Pos(DiskFreeGb),
+        Math.Clamp(ActiveJobs, 0, 1000), Math.Clamp(MaxJobs, 0, 1000), Math.Max(0, UptimeSeconds), CacheMb is { } c and >= 0 ? c : null, now,
+        Problem is { Length: > 0 } p ? new string(p.Where(ch => !char.IsControl(ch)).Take(100).ToArray()) : null);
+    private static double? Pct(double? v) => v is { } x && !double.IsNaN(x) ? Math.Clamp(x, 0, 100) : null;
+    private static long? Pos(long? v) => v is >= 0 ? v : null;
+}
 
 /// <summary>Wer innerhalb der erlaubten Worker einen wartenden Auftrag übernehmen darf.</summary>
 public enum SchedulingStrategy { Balanced, LocalOnly, RemoteOnly, HardwareFirst, Fastest, Manual }

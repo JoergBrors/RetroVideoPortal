@@ -7,7 +7,7 @@ namespace RetroVideoPortal.Web.Pages.Admin;
 
 /// <summary>Videokonvertierung: nur Administratoren (Ordnerregel "/Admin"). Es gibt keine freien FFmpeg- oder Shell-Eingaben.</summary>
 public sealed class TranscodingModel(TranscodeSettingsService settings, WorkerRegistry registry, TranscodeJobQueue queue,
-    IServiceProvider services, IConfiguration configuration, TimeProvider time) : PageModel
+    IServiceProvider services, IConfiguration configuration, TimeProvider time, AgentDownloads agents) : PageModel
 {
     public static readonly (string Key, string Title)[] Sections =
     [
@@ -31,6 +31,18 @@ public sealed class TranscodingModel(TranscodeSettingsService settings, WorkerRe
     public IEnumerable<string> DetectedEncoders => Workers.SelectMany(w => w.Encoders.Split(',', StringSplitOptions.RemoveEmptyEntries)).Distinct();
 
     public Task OnGetAsync(string? section) => LoadAsync(section);
+
+    public IReadOnlyList<AgentPackage> AgentPackages => agents.List();
+    public string PortalAddress => $"{Request.Scheme}://{Request.Host}";
+
+    /// <summary>Download der Worker-Datei; nur Administratoren (Ordnerregel), nur bekannte Plattformkennungen.</summary>
+    public IActionResult OnGetAgent(string rid)
+    {
+        if (agents.Find(rid) is not { } package) return NotFound();
+        Response.Headers.CacheControl = "no-store";
+        Response.Headers["X-Content-SHA256"] = package.Sha256;
+        return PhysicalFile(package.Path, "application/octet-stream", package.FileName);
+    }
 
     private async Task LoadAsync(string? section)
     {

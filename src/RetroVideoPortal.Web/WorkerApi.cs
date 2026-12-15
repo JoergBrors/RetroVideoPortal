@@ -6,7 +6,7 @@ namespace RetroVideoPortal.Web;
 public sealed record JobClaimRequest(string[]? JobTypes);
 public sealed record BenchmarkRequest(double Score);
 public sealed record WorkerRegisterRequest(string WorkerId, string Code);
-public sealed record WorkerHeartbeatRequest(string? Platform, string? Version, string? Encoders, string? Name = null);
+public sealed record WorkerHeartbeatRequest(string? Platform, string? Version, string? Encoders, string? Name = null, WorkerMetrics? Metrics = null);
 public sealed record JobReportRequest(long FencingToken, string? Stage, int Progress, string? Phase = null, string? Detail = null);
 public sealed record JobFailRequest(long FencingToken, string? Error, bool Retry);
 public sealed record JobTokenRequest(long FencingToken);
@@ -29,14 +29,14 @@ public static class WorkerApi
         api.MapPost("/heartbeat", async (WorkerHeartbeatRequest request, HttpContext http, WorkerRegistry registry, CancellationToken ct) =>
         {
             if (await Authenticate(http, registry, ct) is not { } worker) return Results.Unauthorized();
-            await registry.HeartbeatAsync(worker.WorkerId, request.Platform ?? "", request.Version ?? "", request.Encoders ?? "", ct, request.Name);
+            await registry.HeartbeatAsync(worker.WorkerId, request.Platform ?? "", request.Version ?? "", request.Encoders ?? "", ct, request.Name, request.Metrics);
             return Results.Ok(new { worker.Draining });
         });
 
         api.MapPost("/capabilities", async (WorkerHeartbeatRequest request, HttpContext http, WorkerRegistry registry, CancellationToken ct) =>
         {
             if (await Authenticate(http, registry, ct) is not { } worker) return Results.Unauthorized();
-            await registry.HeartbeatAsync(worker.WorkerId, request.Platform ?? "", request.Version ?? "", request.Encoders ?? "", ct, request.Name);
+            await registry.HeartbeatAsync(worker.WorkerId, request.Platform ?? "", request.Version ?? "", request.Encoders ?? "", ct, request.Name, request.Metrics);
             return Results.Ok();
         });
 
