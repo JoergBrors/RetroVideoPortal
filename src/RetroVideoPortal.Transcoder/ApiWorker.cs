@@ -184,7 +184,8 @@ public sealed partial class ApiWorker(Uri portal, IIdentityStore identities, str
             if (claim.JobType == "frames")
             {
                 Volatile.Write(ref phase, "ExtractingFrames");
-                await ExtractFramesAsync(job, sourceUrl, new BlobContainerClient(credentials.OutputUrl, options), work.FullName, x => Volatile.Write(ref percent, x), limit.Token);
+                await ExtractFramesAsync(job, sourceUrl, new BlobContainerClient(credentials.OutputUrl, options), work.FullName,
+                    (done, total) => { Volatile.Write(ref percent, done * 100 / total); Volatile.Write(ref detail, $"Bild {done} von {total}"); }, limit.Token);
                 using (await ExpectAsync(await SendAsync($"{path}/complete", token, limit.Token))) { }
                 Activity.JobFinished(claim.JobId, true, $"Einzelbilder in {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds:F0} s.");
                 return;
@@ -267,7 +268,7 @@ public sealed partial class ApiWorker(Uri portal, IIdentityStore identities, str
     }
 
     // Cache nutzen, sonst gezielt lesen; vollständig laden nur, wenn der Auftrag das ausdrücklich erlaubt.
-    private async Task ExtractFramesAsync(Instructions job, BlobClient blob, BlobContainerClient output, string work, Action<int> progress, CancellationToken ct)
+    private async Task ExtractFramesAsync(Instructions job, BlobClient blob, BlobContainerClient output, string work, Action<int, int> progress, CancellationToken ct)
     {
         var plan = JsonSerializer.Deserialize<FramePlan>(job.ConfigurationSnapshot)!;
         var match = new BlobRequestConditions { IfMatch = new ETag($"\"{job.SourceETag}\"") };

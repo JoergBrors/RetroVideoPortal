@@ -156,6 +156,40 @@ public sealed class AiAnalysisService(
         job.ResultBlob.Length > 0 && await files.ReadAsync(job.ResultBlob, ct) is { } json
             ? JsonSerializer.Deserialize<VideoAnalysisResult>(json, JsonSerializerOptions.Web) : null;
 
+    /// <summary>Verständlicher Zwischenstand eines offenen Auftrags.</summary>
+    public async Task<string> ProgressAsync(AiAnalysisJob job, CancellationToken ct)
+    {
+        static string Since(TimeSpan t) => t.TotalMinutes < 1 ? "unter 1 Minute" : $"{(int)t.TotalMinutes} Minuten";
+        switch (job.State)
+        {
+            case AiJobState.Pending: return "Wird in den nächsten Sekunden gestartet.";
+            case AiJobState.WaitingForProvider:
+                return !settings.Current.Enabled ? "Die KI-Analyse ist abgeschaltet."
+                    : "Kein zulässiger Anbieter: Aktivierung, Schlüssel, Cloud-Freigabe des Administrators und Datenschutzprofil prüfen.";
+            case AiJobState.ExtractingFrames:
+                var all = await queue.ListAsync(ct);
+                if (all.FirstOrDefault(x => x.JobId == job.ExtractionJobId) is not { } extraction) return "Bildauftrag wird angelegt.";
+                if (extraction.IsActive)
+                    return $"Schritt 1 von 3: Einzelbilder werden erzeugt, {extraction.Progress} %" + (extraction.Detail.Length > 0 ? $" ({extraction.Detail})." : ".");
+                if (extraction.State != TranscodeJobState.Queued) return "Schritt 1 von 3: Bilder werden übernommen.";
+                var running = all.Where(x => x.IsActive).ToList();
+                var ahead = all.Count(x => x.State == TranscodeJobState.Queued && x.JobId != extraction.JobId &&
+                    x.JobType == "frames" && x.CreatedUtc < extraction.CreatedUtc);
+                return "Schritt 1 von 3: wartet auf einen freien Worker." + (running.Count > 0
+                    ? $" Laufend: {string.Join(", ", running.Select(x => $"{(x.JobType == "frames" ? "Bildextraktion" : "Videokonvertierung")} {x.Progress} %"))}." : " Derzeit läuft kein Auftrag – ist ein Worker ab Version 1.2.0 aktiv?")
+                    + (ahead > 0 ? $" Davor in der Warteschlange: {ahead}." : "");
+            case AiJobState.FramesReady:
+                return $"Schritt 2 von 3: {job.FrameCount} Bilder liegen bereit. Cloudaufträge werden bis zu {settings.Current.CollectionIntervalSeconds} Sekunden gesammelt und dann gesendet.";
+            case AiJobState.Submitting: return $"Schritt 2 von 3: {job.FrameCount} Bilder werden gesendet.";
+            case AiJobState.BatchSubmitted:
+            case AiJobState.LocalProcessing:
+                return $"Schritt 3 von 3: {job.FrameCount} Bilder sind beim Anbieter, seit dem Start {Since(Now - job.CreatedUtc)}." +
+                    (job.NextAttemptUtc > Now ? $" Nächste Abfrage in {(int)Math.Ceiling((job.NextAttemptUtc.Value - Now).TotalSeconds)} Sekunden." : "") +
+                    (job.State == AiJobState.BatchSubmitted ? " Batch-Verarbeitung kann länger dauern." : "");
+            default: return "";
+        }
+    }
+
     /// <summary>Übernahme nur auf Klick; vorhandene Beschreibungen ändert sonst nichts.</summary>
     public async Task AcceptAsync(VideoVersion video, string? description, string? shortDescription, IReadOnlyList<string>? keywords, CancellationToken ct)
     {

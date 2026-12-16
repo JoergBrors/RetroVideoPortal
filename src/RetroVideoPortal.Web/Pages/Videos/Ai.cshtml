@@ -54,13 +54,15 @@
     <section class="box">
         <h2>Auftrag</h2>
         <p><strong>@job.State</strong>@if (job.Error.Length > 0) { <span> – @job.Error</span> }</p>
+        @if (Model.Progress.Length > 0) { <p class="notice" role="status">@Model.Progress</p> }
         <p class="muted">Anbieter @(job.ProviderId.Length > 0 ? job.ProviderId : "noch offen") · Modell @(job.Model.Length > 0 ? job.Model : "—") · Profil @job.Profile ·
             Bilder @job.FrameCount · Prognose @job.EstimatedUsd.ToString("0.0000") USD · berechnet @job.CalculatedUsd.ToString("0.0000") USD (keine Abrechnung des Anbieters) ·
             @((job.CompletedUtc ?? job.CreatedUtc).ToString("u"))</p>
         @if (!job.IsFinished)
         {
             <form method="post" asp-page-handler="Cancel" asp-route-id="@Model.Video.Id"><input type="hidden" name="jobId" value="@job.JobId" /><button type="submit">Analyse abbrechen</button></form>
-            <p><a asp-page="/Videos/Ai" asp-route-id="@Model.Video.Id">Status aktualisieren</a></p>
+            <p><a asp-page="/Videos/Ai" asp-route-id="@Model.Video.Id">Status aktualisieren</a> <span class="muted">(automatisch alle 10 Sekunden)</span></p>
+            <meta http-equiv="refresh" content="10" />
         }
         else
         {

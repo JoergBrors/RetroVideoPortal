@@ -58,7 +58,7 @@ public static class FrameExtraction
     }
 
     public static async Task<FrameManifest> RunAsync(string input, FramePlan plan, string output, long sourceFileSize, Func<double, int> countFor,
-        Action<int> progress, CancellationToken ct)
+        Action<int, int> progress, CancellationToken ct)
     {
         var started = Stopwatch.GetTimestamp();
         var cpu = TimeSpan.Zero;
@@ -88,7 +88,7 @@ public static class FrameExtraction
                 "-filter_complex", $"[0:V:0]split=2[a][b];[a]{string.Join(',', filters)}[img];[b]scale=9:8,format=gray[h]",
                 "-map", "[img]", "-frames:v", "1", "-q:v", q, "-y", file, "-map", "[h]", "-frames:v", "1", "-f", "rawvideo", "pipe:1"], ct);
             cpu += result.Cpu;
-            progress((i + 1) * 100 / timestamps.Count);
+            progress(i + 1, timestamps.Count);
             if (!File.Exists(file) || result.Output.Length < 72) continue;
             var gray = result.Output.AsSpan(0, 72);
             if (plan.RemoveBlackFrames && IsBlack(gray) || plan.RemoveDuplicateFrames && last is not null && IsNearDuplicate(last, gray))

@@ -15,6 +15,7 @@ public sealed class AiModel(IPortalStore store, AiAnalysisService analysis) : Pa
     public IReadOnlyList<AiAnalysisJob> Jobs { get; private set; } = [];
     public AiAnalysisJob? Current { get; private set; }
     public VideoAnalysisResult? Result { get; private set; }
+    public string Progress { get; private set; } = "";
     public IReadOnlyList<IVideoAiProvider> Candidates { get; private set; } = [];
 
     private async Task<VideoVersion?> OwnVideoAsync(string id, CancellationToken ct) =>
@@ -28,6 +29,7 @@ public sealed class AiModel(IPortalStore store, AiAnalysisService analysis) : Pa
         Jobs = (await analysis.ListAsync(ct)).Where(j => j.VideoVersionId == video.Id).ToList();
         Current = Jobs.FirstOrDefault(j => j.JobId == job) ?? Jobs.FirstOrDefault();
         if (Current is not null) Result = await analysis.ResultAsync(Current, ct);
+        if (Current is { IsFinished: false }) Progress = await analysis.ProgressAsync(Current, ct);
         // Manuelle Auswahl zeigt alle zulässigen, unabhängig von der Strategie-Reihenfolge.
         Candidates = analysis.Providers.Where(p => p.IsConfigured && Settings.EnabledProviders.Contains(p.ProviderId) &&
             PrivacyRules.Allows(State.Privacy, p.Target.IsLocal, p.Target.IsEuRegion, Settings.AllowCloudProcessing)).ToList();
