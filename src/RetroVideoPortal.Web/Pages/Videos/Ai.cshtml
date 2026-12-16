@@ -1,0 +1,108 @@
+@page "{id}"
+@using RetroVideoPortal.Core
+@model RetroVideoPortal.Web.Pages.Videos.AiModel
+@{
+    ViewData["Title"] = "KI-Analyse";
+    var job = Model.Current;
+    var result = Model.Result;
+    var privacyNames = new Dictionary<PrivacyProfile, string>
+    {
+        [PrivacyProfile.LocalOnly] = "Nur lokal", [PrivacyProfile.Private] = "Privat (nur lokal)", [PrivacyProfile.EURestricted] = "Nur EU-Verarbeitung",
+        [PrivacyProfile.Standard] = "Standard (Cloud erlaubt)", [PrivacyProfile.Public] = "Öffentlich (Cloud erlaubt)"
+    };
+}
+<h1>KI-Analyse: @Model.Video.Title</h1>
+<p><a asp-page="/Videos/Index">Zurück zur Videobibliothek</a></p>
+@if (TempData["AiMessage"] is string message) { <p class="ok" role="status">@message</p> }
+@if (!Model.Settings.Enabled) { <p class="notice">Die KI-Analyse ist nicht aktiviert (Administration → KI-Videoanalyse).</p> }
+
+<section class="box">
+    <h2>Verarbeitungsfreigabe</h2>
+    <form method="post" asp-page-handler="Privacy" asp-route-id="@Model.Video.Id">
+        <label>Datenschutzprofil
+            <select name="privacy">
+                @foreach (var (value, name) in privacyNames) { <option value="@value" selected="@(value == Model.State.Privacy)">@name</option> }
+            </select>
+        </label>
+        <button type="submit">Speichern</button>
+    </form>
+    <p class="muted">Cloud-Anbieter erhalten ausgewählte Einzelbilder mit Zeitstempeln, nie das Video, den Ton oder den Dateinamen. Ein strengeres Profil bricht unzulässige Aufträge ab; bereits gesendete Bilder lassen sich nicht zurückholen.</p>
+</section>
+
+<section class="box">
+    <h2>Analyse starten</h2>
+    @if (Model.Candidates.Count == 0) { <p class="notice">Für dieses Profil ist derzeit kein Anbieter zulässig und bereit. Ein Auftrag würde warten.</p> }
+    <form method="post" asp-page-handler="Start" asp-route-id="@Model.Video.Id">
+        <label>Analyseprofil
+            <select name="profile">
+                @foreach (var profile in Enum.GetValues<AnalysisProfile>()) { <option value="@profile" selected="@(profile == Model.Settings.Profile)">@(profile switch { AnalysisProfile.Economy => "Sparsam", AnalysisProfile.Detailed => "Detailliert", _ => "Standard" })</option> }
+            </select>
+        </label>
+        <label>Anbieter
+            <select name="provider">
+                <option value="">automatisch</option>
+                @foreach (var p in Model.Candidates) { <option value="@p.ProviderId">@p.DisplayName – @p.Target.Model</option> }
+            </select>
+        </label>
+        <label><span><input type="checkbox" name="again" value="true" /> Erneut analysieren, auch wenn es bereits ein Ergebnis gibt (kann erneut kosten)</span></label>
+        <button type="submit" disabled="@(!Model.Settings.Enabled)">Analyse starten</button>
+    </form>
+</section>
+
+@if (job is not null)
+{
+    <section class="box">
+        <h2>Auftrag</h2>
+        <p><strong>@job.State</strong>@if (job.Error.Length > 0) { <span> – @job.Error</span> }</p>
+        @if (Model.Progress.Length > 0) { <p class="notice" role="status">@Model.Progress</p> }
+        <p class="muted">Anbieter @(job.ProviderId.Length > 0 ? job.ProviderId : "noch offen") · Modell @(job.Model.Length > 0 ? job.Model : "—") · Profil @job.Profile ·
+            Bilder @job.FrameCount · Prognose @job.EstimatedUsd.ToString("0.0000") USD · berechnet @job.CalculatedUsd.ToString("0.0000") USD (keine Abrechnung des Anbieters) ·
+            @((job.CompletedUtc ?? job.CreatedUtc).ToString("u"))</p>
+        @if (!job.IsFinished)
+        {
+            <form method="post" asp-page-handler="Cancel" asp-route-id="@Model.Video.Id"><input type="hidden" name="jobId" value="@job.JobId" /><button type="submit">Analyse abbrechen</button></form>
+            <p><a asp-page="/Videos/Ai" asp-route-id="@Model.Video.Id">Status aktualisieren</a> <span class="muted">(automatisch alle 10 Sekunden)</span></p>
+            <meta http-equiv="refresh" content="10" />
+        }
+        else
+        {
+            <form method="post" asp-page-handler="Discard" asp-route-id="@Model.Video.Id"><input type="hidden" name="jobId" value="@job.JobId" /><button type="submit" class="danger">Ergebnis verwerfen</button></form>
+        }
+    </section>
+}
+
+@if (result is not null)
+{
+    <section class="box">
+        <h2>Vorschlag (nicht verifiziert)</h2>
+        <p><strong>@result.SuggestedTitle</strong></p>
+        <form method="post" asp-page-handler="Accept" asp-route-id="@Model.Video.Id">
+            <label><span><input type="checkbox" name="useDescription" value="true" /> Als Videobeschreibung übernehmen (ersetzt die bisherige)</span>
+                <textarea name="description" maxlength="2000" rows="6">@result.LongDescription</textarea></label>
+            <label><span><input type="checkbox" name="useShort" value="true" /> Kurzbeschreibung freigeben</span>
+                <textarea name="shortDescription" maxlength="300">@result.ShortDescription</textarea></label>
+            <label><span><input type="checkbox" name="useKeywords" value="true" /> Schlagwörter freigeben (durch Komma getrennt)</span>
+                <input name="keywords" value="@string.Join(", ", result.Keywords)" /></label>
+            <button type="submit">Ausgewähltes übernehmen</button>
+        </form>
+        <p><strong>Social Media:</strong> @result.SocialDescription</p>
+        <p><strong>Kategorien:</strong> @string.Join(", ", result.Categories) · <strong>Genres:</strong> @string.Join(", ", result.Genres)</p>
+        <p><strong>Objekte:</strong> @string.Join(", ", result.VisibleObjects) · <strong>Orte:</strong> @string.Join(", ", result.VisibleLocations)</p>
+        <p><strong>Erkannter Text:</strong> @string.Join(" | ", result.VisibleText)</p>
+        @if (result.SuggestedThumbnailTimestamp is { } at) { <p><strong>Vorschaubild-Vorschlag:</strong> bei @TimeSpan.FromSeconds(at).ToString(@"hh\:mm\:ss")</p> }
+        @if (result.Scenes.Count > 0)
+        {
+            <div class="table-wrap"><table><thead><tr><th>Von</th><th>Bis</th><th>Szene</th></tr></thead><tbody>
+                @foreach (var scene in result.Scenes) { <tr><td>@TimeSpan.FromSeconds(scene.StartSeconds).ToString(@"hh\:mm\:ss")</td><td>@TimeSpan.FromSeconds(scene.EndSeconds).ToString(@"hh\:mm\:ss")</td><td>@scene.Description</td></tr> }
+            </tbody></table></div>
+        }
+        <ul>@foreach (var note in result.AnalysisLimitations) { <li class="muted">@note</li> }</ul>
+    </section>
+}
+
+@if (Model.Jobs.Count > 1)
+{
+    <section class="box"><h2>Analysehistorie</h2>
+        <ul>@foreach (var entry in Model.Jobs) { <li><a asp-page="/Videos/Ai" asp-route-id="@Model.Video.Id" asp-route-job="@entry.JobId">@entry.CreatedUtc.ToString("u") – @entry.ProviderId @entry.Model – @entry.State</a></li> }</ul>
+    </section>
+}

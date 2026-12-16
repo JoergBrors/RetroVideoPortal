@@ -1,0 +1,58 @@
+@page
+@using RetroVideoPortal.Core
+@using RetroVideoPortal.Infrastructure.Ai.Analysis
+@model RetroVideoPortal.Web.Pages.Admin.AiBatchesModel
+@{
+    ViewData["Title"] = "KI-Batch-Monitor";
+}
+<h1>KI-Batch-Monitor</h1>
+<p><a asp-page="/Admin/Ai">Zurück zur KI-Videoanalyse</a> · <a asp-page="/Admin/AiBatches">Aktualisieren</a></p>
+@if (TempData["AiBatch"] is string message) { <p class="notice" role="status">@message</p> }
+@if (!Model.Batches.Any(b => b.State == AiBatchPhase.Uncertain)) { <meta http-equiv="refresh" content="15" /> }
+
+<section class="box">
+    <h2>Noch nicht gesendet</h2>
+    <p class="muted">Cloudaufträge werden bis zu @Model.Settings.CollectionIntervalSeconds Sekunden gesammelt, höchstens @Model.Settings.MaxVideosPerBatch Videos je Batch.</p>
+    @if (Model.Waiting.Count == 0) { <p>Keine wartenden Aufträge.</p> }
+    else
+    {
+        <div class="table-wrap"><table><thead><tr><th>Video</th><th>Anbieter / Modell</th><th>Status</th><th>Bilder</th></tr></thead><tbody>
+        @foreach (var j in Model.Waiting)
+        {
+            <tr><td>@Model.Titles[j.VideoVersionId]<br /><span class="muted">@j.JobId</span></td><td>@j.ProviderId <span class="muted">@j.Model</span></td><td>@j.State<br /><span class="muted">@j.Error</span></td><td>@j.FrameCount</td></tr>
+        }
+        </tbody></table></div>
+    }
+</section>
+
+@foreach (var batch in Model.Batches)
+{
+    <section class="box">
+        <h2>Batch @batch.CreatedUtc.ToString("u") – @batch.State</h2>
+        <p class="muted">@batch.ProviderId · @batch.Model @batch.Deployment · Anbieter-ID: @(batch.ProviderBatchId.Length > 0 ? batch.ProviderBatchId : "unbekannt")
+            @if (batch.ProviderState.Length > 0) { <span> · beim Anbieter: @batch.ProviderState</span> }
+            @if (batch.LastCheckedUtc is { } at) { <span> · zuletzt geprüft @at.ToString("u")</span> }
+            · <a asp-page-handler="Batch" asp-route-key="@batch.Key">Batch-JSON</a></p>
+        <div class="table-wrap"><table><thead><tr><th>Video</th><th>Auftrag</th><th>Anfragen</th><th>Status</th><th>Ergebnis</th></tr></thead><tbody>
+        @foreach (var item in batch.Items)
+        {
+            var job = Model.Jobs.GetValueOrDefault(item.JobId);
+            <tr>
+                <td>@Model.Titles[item.VideoVersionId]</td>
+                <td><span class="muted">@item.JobId</span></td>
+                <td>@item.RequestIds.Count (@(item.Stage == 0 ? "Bilder" : "Zusammenfassung"))</td>
+                <td>@(job?.State.ToString() ?? "verworfen")<br /><span class="muted">@job?.Error</span></td>
+                <td>@if (job is { ResultBlob.Length: > 0 }) { <a asp-page-handler="Result" asp-route-jobId="@job.JobId">JSON</a> } else { <span>—</span> }</td>
+            </tr>
+        }
+        </tbody></table></div>
+        @if (batch.State == AiBatchPhase.Uncertain)
+        {
+            <form method="post" asp-page-handler="Link">
+                <input type="hidden" name="key" value="@batch.Key" />
+                <label>Batch-ID beim Anbieter (dort nachsehen; vermeidet erneutes Senden)<input name="providerBatchId" maxlength="200" /></label>
+                <button type="submit">Aufträge zuordnen</button>
+            </form>
+        }
+    </section>
+}

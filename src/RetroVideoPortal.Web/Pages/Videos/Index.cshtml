@@ -38,6 +38,7 @@
             <form method="post" asp-page-handler="Archive"><input type="hidden" name="videoId" value="@video.Id" /><button type="submit">Archivieren</button></form>
         }
         <form method="post" asp-page-handler="Delete" onsubmit="return confirm('Video dauerhaft löschen? Aktive Freigaben werden widerrufen.');"><input type="hidden" name="videoId" value="@video.Id" /><button type="submit" class="danger">Dauerhaft löschen</button></form>
+        <p><a asp-page="/Videos/Ai" asp-route-id="@video.Id">KI-Analyse</a></p>
     </td></tr>
 }
 </tbody></table></div></section>

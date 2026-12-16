@@ -166,7 +166,7 @@ public sealed class TranscodeJobQueue(IDocumentStore<TranscodeJob> store, TimePr
         if (await store.GetAsync(id, ct) is { } existing) return existing.Value;
         // Die schnelle MP4 geht vor: sie macht den Film erst abspielbar.
         var job = new TranscodeJob(id, videoVersionId, ownerId, sourceBlob, sourceETag, storageIdentity, time.GetUtcNow(),
-            Priority: jobType == "mp4" ? 1 : 0, ConfigurationSnapshot: configurationSnapshot, JobType: jobType, ConfigurationVersion: configurationVersion);
+            Priority: jobType == "mp4" ? 1 : jobType == "frames" ? 2 : 0, ConfigurationSnapshot: configurationSnapshot, JobType: jobType, ConfigurationVersion: configurationVersion);
         await store.AddAsync(id, job, ct);
         return job;
     }
@@ -176,7 +176,7 @@ public sealed class TranscodeJobQueue(IDocumentStore<TranscodeJob> store, TimePr
         var now = time.GetUtcNow();
         var candidates = (await store.ListAsync(ct))
             .Where(x => x.Value.StorageIdentity == storageIdentity && x.Value.IsClaimable(now) && (jobTypes is not { Count: > 0 } || jobTypes.Contains(x.Value.JobType)) && (allowed is null || allowed(x.Value)))
-            .OrderByDescending(x => x.Value.Priority).ThenBy(x => x.Value.CreatedUtc);
+            .OrderByDescending(x => x.Value.JobType == "frames").ThenByDescending(x => x.Value.Priority).ThenBy(x => x.Value.CreatedUtc);
         foreach (var candidate in candidates)
         {
             var next = TranscodeJobTransitions.Claim(candidate.Value, workerId, now, Lease, MaxAttempts);

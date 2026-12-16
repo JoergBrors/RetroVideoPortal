@@ -9,14 +9,14 @@
 </head>
 <body>
 <div class="window">
-    <header class="titlebar"><a asp-page="/Index">▣ retroVideoPortal</a><span>0.1.0</span></header>
+    <header class="titlebar"><a asp-page="/Index">▣ retroVideoPortal</a><span>0.2.0</span></header>
     <nav class="menu" aria-label="Hauptnavigation">
         <a asp-page="/Index">Start</a>
         @if (User.Identity?.IsAuthenticated == true)
         {
             @if (User.IsInRole("Admin"))
             {
-                <a asp-page="/Admin/Index">Benutzer &amp; System</a><a asp-page="/Admin/Transcoding">Videokonvertierung</a>
+                <a asp-page="/Admin/Index">Benutzer &amp; System</a><a asp-page="/Admin/Transcoding">Videokonvertierung</a><a asp-page="/Admin/Ai">KI-Videoanalyse</a>
             }
             @if (User.IsInRole("Uploader") || User.IsInRole("Admin"))
             {
@@ -39,7 +39,7 @@
         <main id="main" class="main" tabindex="-1">@RenderBody()</main>
     </div>
     <div class="statusbar"><span>ONLINE · LOKALE ENTWICKLUNG</span><span><a href="http://localhost:8025" rel="noreferrer">Mailpit-Postfach</a></span></div>
-    <footer>retroVideoPortal 0.1.0 · Private Videofreigaben · Kein externer Mailversand</footer>
+    <footer>retroVideoPortal 0.2.0 · Private Videofreigaben · Kein externer Mailversand</footer>
 </div>
 @await RenderSectionAsync("Scripts", required: false)
 </body>

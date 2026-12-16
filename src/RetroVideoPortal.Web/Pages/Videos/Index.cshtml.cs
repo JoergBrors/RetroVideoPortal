@@ -39,6 +39,7 @@ public sealed class IndexModel(IPortalStore store, BlobVideoStorage blobs, Descr
         if (job is null || await store.GetVideoAsync(owner, videoId, ct) is null) return NotFound();
         await store.SetVideoDescriptionAsync(owner, videoId, job.Description, ct);
         await batches.RemoveAsync(owner, videoId, ct);
+        await HttpContext.RequestServices.GetRequiredService<RetroVideoPortal.Infrastructure.Ai.Analysis.AiAnalysisService>().DeleteForVideoAsync(videoId, ct);
         TempData["VideoMessage"] = "KI-Vorschlag als Beschreibung übernommen.";
         return RedirectToPage();
     }

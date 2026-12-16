@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0 (unveröffentlicht) — KI-Videoanalyse mit mehreren Anbietern
+
+- Optionale Analyse ausgewählter Einzelbilder (Gemini, OpenAI, Azure AI Foundry, macOS-Agent, Mock), standardmäßig aus.
+- Modell, Azure-Ziel und API-Schlüssel auf der Adminseite pflegbar (Schlüssel verschlüsselt, nur Eingabe).
+- Batch-Protokoll mit Wiederanlauf, Batch-Monitor und JSON-Download.
+- Datenschutzprofile je Video, Budgets mit Reservierung, bearbeitbarer Preiskatalog, Adminseite, CSV/JSON-Export.
+- Worker/Tray 1.2.0: neuer Auftragstyp `frames` mit begrenztem Range-Lesen.
+- Umstieg und Rückweg: `doc/RELEASE-0.2.0.md`. Von den echten Anbietern ist nur Gemini gelaufen; der Apple-Agent ist nicht getestet.
+
 ## Unveröffentlicht — Hilfe und Dokumentation
 
 - Neue bebilderte Schritt-für-Schritt-Hilfe (`doc/hilfe.md`); README und Worker-Anleitung aktualisiert.

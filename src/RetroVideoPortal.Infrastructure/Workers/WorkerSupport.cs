@@ -52,6 +52,19 @@ public sealed class SourceCache(string directory, long maxBytes, TimeSpan maxAge
         public void Dispose() { lock (owner._gate) owner._inUse[key] = Math.Max(0, owner._inUse.GetValueOrDefault(key) - 1); }
     }
 
+    /// <summary>Nur eine bereits vollständige Datei, ohne Download; null, wenn keine da ist.</summary>
+    public Entry? TryAcquire(string key, string extension)
+    {
+        var path = Path.Combine(directory, key + extension);
+        lock (_gate)
+        {
+            if (!File.Exists(path)) return null;
+            _inUse[key] = _inUse.GetValueOrDefault(key) + 1;
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
+            return new Entry(this, key, path) { WasCached = true };
+        }
+    }
+
     public async Task<Entry> AcquireAsync(string key, string extension, Func<string, Task> download, CancellationToken ct)
     {
         Directory.CreateDirectory(directory);

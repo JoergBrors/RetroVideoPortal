@@ -4,6 +4,12 @@
 
 Identity/Rollen, Benutzerpflege, private MP4-Uploads und Versionen, OTP-Freigaben, Einmalfreigabe, Browser-/externer Player, Mailpit, Azurite, SQLite, Compose, Unit-Tests und Betriebsdokumentation.
 
+## 0.2.0 — KI-Videoanalyse (umgesetzt, teilweise ungetestet)
+
+Offen: freigegebene Testläufe mit OpenAI und Azure, Apple-Agent auf einem Mac bauen und prüfen, Messungen mit großen Videos.
+
+Ideen danach: Szenenerkennung, periodisches Aufräumen verwaister Bilder, Suche über freigegebene Schlagwörter, Tonspur-Auswertung (eigene Datenschutzentscheidung).
+
 ## Nächste lokale Validierung
 
 - Admin-Erstsetup, Benutzerrollen und erzwungener Kennwortwechsel im Browser durchspielen.
