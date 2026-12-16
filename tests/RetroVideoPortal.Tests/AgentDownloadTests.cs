@@ -15,7 +15,9 @@ public sealed class AgentDownloadTests
         Directory.CreateDirectory(Path.Combine(root, "evil"));
         File.WriteAllBytes(Path.Combine(root, "evil", "rvp-worker"), [9]);
         var agents = new AgentDownloads(root);
+        File.WriteAllText(Path.Combine(root, "win-x64", "version.txt"), "1.1.1+abc1234\n");
         var package = Assert.Single(agents.List());
+        Assert.Equal("1.1.1+abc1234", package.Version);
         Assert.Equal("win-x64", package.Rid);
         Assert.Equal("rvp-worker-win-x64.exe", package.FileName);
         Assert.Equal(Convert.ToHexString(SHA256.HashData([1, 2, 3])).ToLowerInvariant(), package.Sha256);

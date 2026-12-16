@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 
 namespace RetroVideoPortal.Infrastructure.Workers;
 
-public sealed record AgentPackage(string Rid, string Platform, string FileName, long Bytes, string Sha256, string Path);
+public sealed record AgentPackage(string Rid, string Platform, string FileName, long Bytes, string Sha256, string Path, string Version = "");
 
 /// <summary>
 /// Liefert die vorab gebauten, eigenständigen Worker-Dateien (scripts/worker/publish.*) aus einem Verzeichnis. Nur bekannte Plattformkennungen;
@@ -23,6 +23,17 @@ public sealed class AgentDownloads(string directory)
     private const string TraySuffix = "-tray";
 
     public IReadOnlyList<AgentPackage> List() => Known.SelectMany(k => new[] { Find(k.Rid), Find(k.Rid + TraySuffix) }).OfType<AgentPackage>().ToList();
+
+    // Die Veröffentlichungsskripte legen die Version daneben ab; fremde Plattformdateien lassen sich nicht befragen.
+    private static string ReadVersion(string folder)
+    {
+        try
+        {
+            var text = File.ReadLines(System.IO.Path.Combine(folder, "version.txt")).FirstOrDefault()?.Trim() ?? "";
+            return text.Length <= 40 ? text : text[..40];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
+    }
 
     public AgentPackage? Find(string rid)
     {
@@ -47,6 +58,6 @@ public sealed class AgentDownloads(string directory)
             hash = cached.Hash;
         }
         var download = $"{program}-{platform}" + (windows ? ".exe" : "");
-        return new(rid, tray ? $"{known.Platform} – Tray/Menüleiste" : known.Platform, download, info.Length, hash, path);
+        return new(rid, tray ? $"{known.Platform} – Tray/Menüleiste" : known.Platform, download, info.Length, hash, path, ReadVersion(System.IO.Path.GetDirectoryName(path)!));
     }
 }

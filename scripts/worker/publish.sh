@@ -12,5 +12,8 @@ for rid in "${rids[@]}"; do
   tray=$(ls "$root/artifacts/tray/$rid"/rvp-worker-tray* | head -1)
   dotnet publish "$root/src/RetroVideoPortal.Transcoder" "${common[@]}" "-p:EmbedTray=$tray" -o "$root/artifacts/worker/$rid"
   rm -f "$root/artifacts/worker/$rid"/rvp-worker-tray*
+  version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$root/src/RetroVideoPortal.Transcoder/RetroVideoPortal.Transcoder.csproj")
+  commit=$(git -C "$root" rev-parse --short=7 HEAD 2>/dev/null || true)
+  echo "$version${commit:+-}$commit" | tr - + > "$root/artifacts/worker/$rid/version.txt"
   ls -l "$root/artifacts/worker/$rid"/rvp-worker* | awk -v r="$rid" '{print r": "$NF" ("$5" Bytes)"}'
 done

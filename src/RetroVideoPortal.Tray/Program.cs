@@ -47,6 +47,9 @@ internal sealed class TrayApp : Application
 
     private static NativeMenuItem Info() => new(" ") { IsEnabled = false };
 
+    // Ohne Design zeichnet Avalonia unter Windows kein Kontextmenü am Tray-Symbol.
+    public override void Initialize() => Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
+
     public override void OnFrameworkInitializationCompleted()
     {
         var menu = new NativeMenu();

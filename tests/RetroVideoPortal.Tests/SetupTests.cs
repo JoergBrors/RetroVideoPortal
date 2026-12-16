@@ -38,6 +38,15 @@ public sealed class SetupTests
     }
 
     [Fact]
+    public void OnlyWorkerProcessesAreStopped()
+    {
+        Assert.True(Setup.IsWorkerProcess("rvp-worker-tray"));
+        Assert.True(Setup.IsWorkerProcess("rvp-worker-win-x64 (1)"));
+        Assert.False(Setup.IsWorkerProcess("ffmpeg"));
+        Assert.False(Setup.IsWorkerProcess("explorer"));
+    }
+
+    [Fact]
     public void TrayIsFoundUnderItsDownloadName()
     {
         var directory = Directory.CreateTempSubdirectory("setup-").FullName;

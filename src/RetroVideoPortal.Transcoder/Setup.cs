@@ -98,6 +98,7 @@ public static class Setup
         var mode = Ask(OperatingSystem.IsMacOS() ? "Als Programm in der Menüleiste betreiben?" : "Als Symbol im Infobereich (Tray) betreiben?", true)
             ? AgentMode.Tray : AgentMode.Background;
         var paths = InstallPaths.For(mode);
+        StopRunning();
         var program = Install(mode, paths.BinDirectory);
         if (program is null) return 1;
 
@@ -112,6 +113,28 @@ public static class Setup
         if (Ask("Jetzt starten?", true)) Start(mode, program, autostart);
         Console.WriteLine($"\nFertig. Programm: {program}\nEntfernen: rvp-worker setup --remove");
         return 0;
+    }
+
+    public static bool IsWorkerProcess(string name) => name.StartsWith("rvp-worker", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Beendet laufende Worker und Trays dieses Benutzers samt ihrer ffmpeg-Prozesse, damit die Dateien ersetzt werden können.
+    /// Fremde Prozesse kann ein Programm ohne erhöhte Rechte nicht beenden; ein abgebrochener Auftrag wird vom Portal neu vergeben.
+    /// </summary>
+    private static void StopRunning()
+    {
+        var session = Process.GetCurrentProcess().SessionId;
+        foreach (var process in Process.GetProcesses())
+            using (process)
+                try
+                {
+                    if (process.Id == Environment.ProcessId || !IsWorkerProcess(process.ProcessName) || (OperatingSystem.IsWindows() && process.SessionId != session)) continue;
+                    var name = process.ProcessName;
+                    process.Kill(entireProcessTree: true);
+                    process.WaitForExit(10_000);
+                    Console.WriteLine($"Laufenden Prozess beendet: {name}");
+                }
+                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException or AggregateException) { }
     }
 
     private static string? Install(AgentMode mode, string directory)
@@ -205,6 +228,7 @@ public static class Setup
     private static int Remove()
     {
         if (!Ask("Autostart und installierte Programme dieses Benutzers entfernen?", false)) return 0;
+        StopRunning();
         Unregister();
         CommandLine.Remove(InstallPaths.For(AgentMode.Tray).BinDirectory);
         var directory = InstallPaths.For(AgentMode.Tray).BinDirectory;

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unveröffentlicht — Agent 1.1.1
+
+- Fehler behoben: Dem Tray fehlte das Avalonia-Design, dadurch erschien unter Windows kein Kontextmenü (also auch kein „Beenden“).
+- `setup` beendet vor der Installation laufende Worker und Trays des Benutzers.
+- Version in der Downloadliste (`version.txt` aus den Veröffentlichungsskripten); alte Agenten sind in der Workerliste markiert.
+
 ## Unveröffentlicht — Agent 1.1.0: fensterlos, Version mit SHA, Statistik
 
 - Keine Konsolenfenster mehr: ffmpeg/ffprobe starten versteckt; der Hintergrundbetrieb unter Windows läuft über das fensterlose Programm. Sichtbar bleibt nur die Einrichtung.
