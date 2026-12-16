@@ -15,14 +15,15 @@ public sealed class RateLimitSettings
     [Required] public RateWindow UploadFinalize { get; set; } = new() { PermitLimit = 10 };
     [Required] public RateWindow PlaybackTelemetry { get; set; } = new() { PermitLimit = 30 };
     [Required] public RateWindow GeneralApi { get; set; } = new() { PermitLimit = 120 };
+    [Required] public RateWindow AiDescription { get; set; } = new() { PermitLimit = 6 };
     [Range(60, 10000)] public int GlobalPermitLimit { get; set; } = 1200;
     [Range(1, 3600)] public int GlobalWindowSeconds { get; set; } = 60;
 
     public bool AreWindowsValid() => Login is not null && OtpVerification is not null && EmailSending is not null &&
         SasCreation is not null && UploadInitialization is not null && UploadProgress is not null &&
-        UploadStatus is not null && UploadFinalize is not null && PlaybackTelemetry is not null && GeneralApi is not null &&
+        UploadStatus is not null && UploadFinalize is not null && PlaybackTelemetry is not null && GeneralApi is not null && AiDescription is not null &&
         new[] { Login, OtpVerification, EmailSending, SasCreation, UploadInitialization,
-        UploadProgress, UploadStatus, UploadFinalize, PlaybackTelemetry, GeneralApi }
+        UploadProgress, UploadStatus, UploadFinalize, PlaybackTelemetry, GeneralApi, AiDescription }
         .All(window => window.PermitLimit is >= 1 and <= 10000 && window.WindowSeconds is >= 1 and <= 3600);
 }
 

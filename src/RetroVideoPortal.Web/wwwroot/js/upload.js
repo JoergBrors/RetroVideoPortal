@@ -1,14 +1,14 @@
 (() => {
-    const $ = id => document.getElementById(id);
+    const $ = window.RVP.$;
     const fileInput = $('videoFile');
     const drop = $('dropArea');
-    const formToken = document.querySelector('input[name="__RequestVerificationToken"]')?.value;
+    const formToken = window.RVP.csrfToken();
     if ($('uploadOrigin')) $('uploadOrigin').textContent = window.location.origin;
     let file = null, uploadId = sessionStorage.getItem('rvp-upload-id'), paused = false, cancelled = false, operationRunning = false, sasRefreshPromise = null;
     let active = new Map(), completed = new Set(), total = 0, currentBlockSize = 0, startedAt = 0, sasUrl = '', settings = null;
     let lastProgressSentAt = 0, progressTimer = 0, reportedBytes = 0, lastProgressValue = -1;
     let progressInFlight = false, progressDirty = false, progressFlight = null, pollingController = null, pageActive = true, blobCommitted = false;
-    const portalRetryNotBefore = new Map(), storageRetryNotBefore = new Map();
+    const storageRetryNotBefore = new Map();
     $('startButton').disabled = true;
     if (uploadId) $('cancelButton').disabled = true;
     if (uploadId) {
@@ -29,68 +29,15 @@
     }
 
     function setStatus(text, error = false) { $('uploadStatus').textContent = text; $('uploadError').textContent = error ? text : ''; }
-    async function readResponse(response) { try { return await response.json(); } catch { return {}; } }
-    function parseRetryAfterValue(value, milliseconds = false) {
-        if (!value) return null;
-        if (milliseconds) { const ms = Number(value); return Number.isFinite(ms) ? Math.max(0, ms) : null; }
-        const seconds = Number(value);
-        if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
-        const date = Date.parse(value);
-        return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
-    }
-    function retryAfterMs(response) {
-        const value = response.headers.get('Retry-After');
-        return parseRetryAfterValue(value);
-    }
-    function backoffMs(attempt) {
-        const base = settings?.retryBackoffMs || 1000;
-        const max = settings?.retryMaxDelayMs || 30000;
-        return Math.min(max, base * (2 ** attempt)) + Math.random() * Math.min(500, base / 4);
-    }
-    function delay(ms, signal) {
-        return new Promise((resolve, reject) => {
-            if (signal?.aborted) { reject(new DOMException('Aborted', 'AbortError')); return; }
-            const timer = setTimeout(done, ms);
-            function done() { signal?.removeEventListener('abort', abort); resolve(); }
-            function abort() { clearTimeout(timer); signal?.removeEventListener('abort', abort); reject(new DOMException('Aborted', 'AbortError')); }
-            signal?.addEventListener('abort', abort, { once: true });
-        });
-    }
-    async function portalRequest(url, options = {}, retryable = true) {
-        const attempts = settings?.maxRetries ?? 5;
-        let lastResponse = null, lastError = null;
-        const deferredUntil = portalRetryNotBefore.get(url) || 0;
-        if (deferredUntil > Date.now()) await delay(deferredUntil - Date.now(), options.signal);
-        for (let attempt = 0; attempt <= attempts; attempt++) {
-            try {
-                const response = await fetch(url, options);
-                const rateLimited = response.status === 429 && (response.headers.has('X-RateLimit-Policy') || response.headers.has('X-RateLimit-Component'));
-                const retryableServerError = retryable && response.status >= 500 && response.status < 600;
-                const waitMs = retryAfterMs(response) ?? backoffMs(attempt);
-                if (rateLimited) portalRetryNotBefore.set(url, Math.max(portalRetryNotBefore.get(url) || 0, Date.now() + waitMs));
-                if (attempt < attempts && (rateLimited || retryableServerError)) {
-                    lastResponse = response;
-                    $('portalConnectionStatus').textContent = 'Portalverbindung: vorübergehend begrenzt · nächste Anfrage in ' + Math.ceil(waitMs / 1000) + ' s';
-                    setStatus('Der Upload ist nicht fehlgeschlagen. Die Portalstatusmeldung wird kontrolliert wiederholt.');
-                    await delay(waitMs, options.signal);
-                    continue;
-                }
-                if (response.ok) portalRetryNotBefore.delete(url);
-                return response;
-            } catch (error) {
-                if (error?.name === 'AbortError') throw error;
-                lastError = error;
-                if (!retryable || attempt >= attempts) throw error;
-                const waitMs = backoffMs(attempt);
-                $('portalConnectionStatus').textContent = 'Portalverbindung: Wiederverbindung in ' + Math.ceil(waitMs / 1000) + ' s';
-                await delay(waitMs, options.signal);
-            }
-        }
-        if (lastResponse) return lastResponse;
-        throw lastError || new Error('Portalverbindung nicht verfügbar.');
-    }
+    const { readResponse, parseRetryAfterValue, retryAfterMs, delay, formatBytes } = window.RVP;
+    const backoffMs = attempt => window.RVP.backoffMs(attempt, settings);
+    const portal = window.RVP.createPortalClient({
+        getSettings: () => settings,
+        onConnection: text => { $('portalConnectionStatus').textContent = text; },
+        onNotice: text => setStatus(text)
+    });
+    const portalRequest = portal.request;
     function markPortalConnected() { $('portalConnectionStatus').textContent = 'Portalstatus: verbunden · Prüfung wird separat bestätigt'; }
-    function formatBytes(n) { return n >= 1024 ** 3 ? (n / 1024 ** 3).toFixed(2) + ' GiB' : (n / 1024 ** 2).toFixed(1) + ' MiB'; }
     function confirmedBytes() {
         let bytes = 0;
         for (let i = 0; i < total; i++) if (completed.has(blockId(i))) bytes += Math.min(currentBlockSize, file.size - i * currentBlockSize);
@@ -151,10 +98,10 @@
     }
     function chooseFile(list, fromDrop = false) {
         const candidate = list?.[0]; if (!candidate) return;
-        if (!candidate.name.toLowerCase().endsWith('.mp4')) {
+        if (!/\.(mp4|wmv)$/i.test(candidate.name)) {
             file = null;
             if (fromDrop) fileInput.value = '';
-            setStatus('Nur Dateien mit MP4-Endung sind zulässig. MOV/QuickTime wird nicht umgedeutet.', true);
+            setStatus('Nur Dateien mit MP4- oder WMV-Endung sind zulässig.', true);
             return;
         }
         if (fromDrop) {
@@ -165,6 +112,7 @@
             } catch { /* The selected File remains available to the uploader even if the browser blocks input assignment. */ }
         }
         file = candidate; completed.clear(); reportedBytes = 0; lastProgressValue = -1; progressDirty = false; lastProgressSentAt = 0; sessionStorage.removeItem('rvp-upload-success'); $('uploadDone').hidden = true; updateProgress();
+        document.dispatchEvent(new CustomEvent('rvp:file-selected', { detail: { file } }));
         $('startButton').disabled = false;
         $('resumeButton').disabled = !uploadId;
         $('cancelButton').disabled = !uploadId || blobCommitted;
@@ -179,6 +127,12 @@
     drop.addEventListener('dragleave', () => drop.classList.remove('dragover'));
     drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('dragover'); chooseFile(e.dataTransfer.files, true); });
     drop.addEventListener('keydown', e => { if (e.target === drop && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); fileInput.click(); } });
+
+    document.addEventListener('rvp:file-recorded', event => {
+        if (uploadId || operationRunning) { setStatus('Es besteht noch eine Upload-Sitzung. Bitte zuerst abbrechen oder abschließen, dann erneut aufnehmen.', true); return; }
+        chooseFile([event.detail.file], true);
+        if (!$('videoTitle').value.trim()) $('videoTitle').value = 'Aufnahme ' + new Date().toLocaleString('de-DE');
+    });
 
     async function startSession() {
         const title = $('videoTitle').value.trim();
@@ -252,7 +206,7 @@
     async function putBlockWithRetry(index) {
         const block = file.slice(index * currentBlockSize, Math.min(file.size, (index + 1) * currentBlockSize));
         const retryKey = 'block:' + blockId(index);
-        let lastError;
+        let lastError, sasRefreshed = false;
         const maxRetries = settings?.maxRetries ?? 5;
         for (let attempt = 0; attempt <= maxRetries; attempt++) {
             if (cancelled || paused) throw new Error('Upload unterbrochen.');
@@ -264,7 +218,10 @@
                 if (error.networkError) throw error;
                 if (error.status === 429 && error.retryAfterMs !== undefined)
                     storageRetryNotBefore.set(retryKey, Math.max(storageRetryNotBefore.get(retryKey) || 0, Date.now() + error.retryAfterMs));
-                if (error.status === 403 && attempt === 0) {
+                // An expired upload SAS can surface on any attempt (long uploads, earlier 5xx);
+                // renew it once per block instead of only on the first attempt.
+                if (error.status === 403 && !sasRefreshed) {
+                    sasRefreshed = true;
                     await refreshUploadSas();
                     continue;
                 }
@@ -278,7 +235,7 @@
         return new Promise((resolve, reject) => {
             const xhr = new XMLHttpRequest(); const target = new URL(url);
             target.searchParams.set('comp', 'blocklist'); target.searchParams.delete('blockid');
-            xhr.open('PUT', target); xhr.timeout = settings.uploadTimeoutMs || 120000; xhr.setRequestHeader('x-ms-version', '2022-11-02'); xhr.setRequestHeader('Content-Type', 'application/xml'); xhr.setRequestHeader('x-ms-blob-content-type', 'video/mp4');
+            xhr.open('PUT', target); xhr.timeout = settings.uploadTimeoutMs || 120000; xhr.setRequestHeader('x-ms-version', '2022-11-02'); xhr.setRequestHeader('Content-Type', 'application/xml'); xhr.setRequestHeader('x-ms-blob-content-type', /\.wmv$/i.test(file.name) ? 'video/x-ms-wmv' : 'video/mp4');
             xhr.onload = () => {
                 if (xhr.status >= 200 && xhr.status < 300) resolve();
                 else {
@@ -296,7 +253,7 @@
     async function commitBlocksWithRetry() {
         const retryKey = 'blocklist';
         const maxRetries = settings?.maxRetries ?? 5;
-        let lastError;
+        let lastError, sasRefreshed = false;
         for (let attempt = 0; attempt <= maxRetries; attempt++) {
             const deferredUntil = storageRetryNotBefore.get(retryKey) || 0;
             if (deferredUntil > Date.now()) await delay(deferredUntil - Date.now());
@@ -306,17 +263,33 @@
                 if (error.networkError) throw error;
                 if (error.status === 429 && error.retryAfterMs !== undefined)
                     storageRetryNotBefore.set(retryKey, Math.max(storageRetryNotBefore.get(retryKey) || 0, Date.now() + error.retryAfterMs));
-                if (error.status === 403 && attempt === 0) { await refreshUploadSas(); continue; }
+                if (error.status === 403 && !sasRefreshed) { sasRefreshed = true; await refreshUploadSas(); continue; }
                 if (error.status && error.status < 500 && error.status !== 408 && error.status !== 429) throw error;
                 if (attempt < maxRetries) await delay(error.retryAfterMs ?? backoffMs(attempt));
             }
         }
         throw lastError || new Error('Storage konnte die Upload-Blöcke nicht finalisieren.');
     }
+    // Best effort: ein Fehler hier darf den abgeschlossenen Upload nie beeinträchtigen.
+    async function uploadThumbnail(videoId) {
+        const current = window.RVP.frames?.current;
+        if (!videoId || !file || !current || current.file !== file) return;
+        const frame = current.result.frames[current.result.thumbnailIndex];
+        if (!frame) return;
+        try {
+            await portal.request('/api/videos/' + encodeURIComponent(videoId) + '/thumbnail', {
+                method: 'POST', credentials: 'same-origin', body: frame.blob,
+                headers: { 'Content-Type': 'image/jpeg', 'X-CSRF-TOKEN': formToken }
+            }, false);
+        } catch { /* Vorschaubild ist optional. */ }
+    }
     function markUploadCompleted(expectedSize = file?.size || 0) {
+        void uploadThumbnail(uploadId);
+        void window.RVP.ai?.queueBatchIfChosen(uploadId, file);
         if (progressTimer) { window.clearTimeout(progressTimer); progressTimer = 0; }
         pollingController?.abort(); pollingController = null;
         const wasSize = file?.size || expectedSize;
+        forgetBlockSize(uploadId);
         sessionStorage.removeItem('rvp-upload-id'); uploadId = null;
         sessionStorage.setItem('rvp-upload-success', JSON.stringify({ fileName: file?.name || 'Video', size: wasSize }));
         $('uploadProgress').value = 100; $('progressText').textContent = 'Übertragung: 100%'; $('uploadDone').hidden = false;
@@ -413,20 +386,37 @@
         const result = await readResponse(response);
         const error = new Error(result.error || result.detail || result.title || 'Die Finalisierung konnte noch nicht bestätigt werden.');
         error.status = response.status;
-        error.validationFailure = response.status === 400;
+        // Only a definitive MP4/size check failure discards the session. Other 400 answers
+        // (parallel change, state conflict, storage consistency) keep it resumable.
+        error.validationFailure = response.status === 400 && result.code === 'VALIDATION_FAILED';
         error.phase = response.status === 400 || response.status === 502 ? 'verification' : 'portal-communication';
         throw error;
     }
+    function blockSizeKey(id) { return 'rvp-upload-block-size:' + id; }
+    function forgetBlockSize(id) { if (id) sessionStorage.removeItem(blockSizeKey(id)); }
     async function uploadBlocks(settings) {
-        currentBlockSize = settings.blockSizeBytes;
+        // Block IDs encode only the block index. If an administrator changes the block size
+        // between start and resume, already staged blocks would cover other byte ranges.
+        // Keep the block size that was used when this session started.
+        const storedBlockSize = Number(sessionStorage.getItem(blockSizeKey(uploadId)));
+        currentBlockSize = Number.isInteger(storedBlockSize) && storedBlockSize > 0 ? storedBlockSize : settings.blockSizeBytes;
+        sessionStorage.setItem(blockSizeKey(uploadId), String(currentBlockSize));
         total = Math.ceil(file.size / currentBlockSize); startedAt = Date.now(); paused = false; cancelled = false;
         const queue = Array.from({ length: total }, (_, i) => i).filter(i => !completed.has(blockId(i)));
         let next = 0; let firstError = null;
         async function worker() {
-            while (!paused && !cancelled && next < queue.length) {
+            // Nach dem ersten endgültigen Fehler keine weiteren Blöcke mehr senden.
+            while (!paused && !cancelled && !firstError && next < queue.length) {
                 const index = queue[next++];
                 try { await putBlockWithRetry(index); completed.add(blockId(index)); updateProgress(); }
-                catch (error) { if (!paused && !cancelled) firstError ||= error; }
+                catch (error) {
+                    if (!paused && !cancelled && !firstError) {
+                        firstError = error.status === 403
+                            ? new Error('Der Blob Storage lehnt den Upload ab (403). Die Speicherkonfiguration im Adminbereich prüfen: Endpunkt und Speichermodus müssen zum selben Speicher gehören.')
+                            : error;
+                        for (const xhr of active.keys()) xhr.abort();
+                    }
+                }
             }
         }
         await Promise.all(Array.from({ length: settings.parallelism }, worker));
@@ -489,6 +479,7 @@
                     try { await fetch('/api/uploads/' + encodeURIComponent(uploadId), { method: 'DELETE', headers: { 'X-CSRF-TOKEN': formToken }, credentials: 'same-origin' }); }
                     catch { /* Expired sessions are removed by cleanup. */ }
                 }
+                forgetBlockSize(uploadId);
                 uploadId = null;
                 sessionStorage.removeItem('rvp-upload-id');
                 file = null;
@@ -511,7 +502,8 @@
         finally {
             operationRunning = false;
             $('startButton').disabled = !file || !$('uploadDone').hidden;
-            $('resumeButton').disabled = !uploadId || !file;
+            // A committed blob can be finalized again without re-selecting the file.
+            $('resumeButton').disabled = !uploadId || (!file && !blobCommitted);
             $('pauseButton').disabled = true;
             $('cancelButton').disabled = !uploadId || blobCommitted;
         }
@@ -521,6 +513,7 @@
         cancelled = true; paused = true;
         for (const xhr of active.keys()) xhr.abort();
         pollingController?.abort();
+        forgetBlockSize(uploadId);
         sessionStorage.removeItem('rvp-upload-id');
         sessionStorage.removeItem('rvp-upload-success');
     });
@@ -534,7 +527,7 @@
             try { await fetch('/api/uploads/' + encodeURIComponent(uploadId), { method: 'DELETE', headers: { 'X-CSRF-TOKEN': formToken }, credentials: 'same-origin' }); }
             catch { /* Session expiry cleanup removes the temporary blob if offline. */ }
         }
-    sessionStorage.removeItem('rvp-upload-id'); uploadId = null; completed.clear(); $('uploadProgress').value = 0; setStatus('Upload abgebrochen. Temporäre Daten werden nach Ablauf der SAS-Berechtigung und der Aufbewahrungsfrist bereinigt.');
+    forgetBlockSize(uploadId); sessionStorage.removeItem('rvp-upload-id'); uploadId = null; completed.clear(); $('uploadProgress').value = 0; setStatus('Upload abgebrochen. Temporäre Daten werden nach Ablauf der SAS-Berechtigung und der Aufbewahrungsfrist bereinigt.');
     });
     $('cancelButton').addEventListener('click', () => { $('pauseButton').disabled = true; $('resumeButton').disabled = true; $('cancelButton').disabled = true; });
     window.addEventListener('pagehide', () => { pageActive = false; pollingController?.abort(); });

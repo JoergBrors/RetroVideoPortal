@@ -59,6 +59,7 @@ Die MP4-Grenzen, Benutzerquote (Standard 10 GiB je Benutzer) und parallelen Bloc
 - [Abnahme-/Umsetzungsübersicht](doc/abnahme.md) · [Upload/Mobil/PWA-Roadmap](doc/upload-mobil-pwa.md) · [Änderungsprotokoll](CHANGELOG.md)
 - [Sicherheitsgrenzen](SECURITY.md) · [Mitwirken](CONTRIBUTING.md) · [Roadmap](ROADMAP.md)
 - [ADR 007–011](doc/adr/)
+- Transcoder: [Worker-Anleitung](doc/worker.md) · [Architektur](doc/architecture/distributed-transcoder.md) · [ADR-020 bis ADR-028](docs/ADR/README.md)
 
 ## Netzwerk- und Performanceanalyse
 

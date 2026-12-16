@@ -46,11 +46,13 @@ public sealed class TablePortalStore(TableServiceClient service) : IPortalStore
         DateTimeOffset staleBeforeUtc, int maxCount = 10, CancellationToken ct = default)
     {
         var filter = TableClient.CreateQueryFilter(
-            $"(Status eq {nameof(UploadStatus.Verifying)} or Status eq {nameof(UploadStatus.Finalizing)}) and (VerificationStartedUtc le {staleBeforeUtc} or VerificationStartedUtc eq null)");
+            $"(Status eq {nameof(UploadStatus.Verifying)} or Status eq {nameof(UploadStatus.Finalizing)})");
         var result = new List<UploadSessionRecord>();
         var boundedCount = Math.Clamp(maxCount, 1, 100);
         await foreach (var e in _uploads.QueryAsync<UploadSessionEntity>(filter, maxPerPage: boundedCount, cancellationToken: ct))
         {
+            // Azure Table Storage kennt keinen Vergleich mit null; der Zeitstempel wird deshalb hier geprüft.
+            if (e.ToModel().VerificationStartedUtc is { } started && started > staleBeforeUtc) continue;
             result.Add(e.ToModel());
             if (result.Count >= boundedCount) break;
         }
@@ -126,6 +128,13 @@ public sealed class TablePortalStore(TableServiceClient service) : IPortalStore
     {
         var entity = (await _videos.GetEntityAsync<VideoEntity>(ownerId, videoId, cancellationToken: ct)).Value;
         entity.Archived = archived;
+        await _videos.UpdateEntityAsync(entity, entity.ETag, TableUpdateMode.Replace, ct);
+    }
+
+    public async Task SetVideoDescriptionAsync(string ownerId, string videoId, string description, CancellationToken ct = default)
+    {
+        var entity = (await _videos.GetEntityAsync<VideoEntity>(ownerId, videoId, cancellationToken: ct)).Value;
+        entity.Description = description;
         await _videos.UpdateEntityAsync(entity, entity.ETag, TableUpdateMode.Replace, ct);
     }
 

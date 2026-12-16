@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.*" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.*" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.*" />
+    <ProjectReference Include="..\RetroVideoPortal.Transcoder\RetroVideoPortal.Transcoder.csproj" />
+  </ItemGroup>
+  <PropertyGroup>
+    <!-- WinExe: unter Windows kein Konsolenfenster; auf anderen Systemen ohne Wirkung. -->
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>rvp-worker-tray</AssemblyName>
+    <Version>1.1.2</Version>
+    <!-- Dieselbe Versionsangabe in Docker (ohne Git) und bei den Agenten; die Prüfsumme unterscheidet die Builds. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+</Project>

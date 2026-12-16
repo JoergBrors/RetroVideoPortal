@@ -1,0 +1,18 @@
+# Rückfall auf den bisherigen Konverter (direkter Storage-Zugriff, liest das Portalvolume):
+#   docker compose -f docker-compose.yml -f docker-compose.legacy-transcoder.yml up -d --build
+services:
+  portal:
+    environment:
+      Workers__ApiEnabled: "false"
+  transcoder:
+    environment:
+      Worker__PortalUrl: ""
+      Storage__ConnectionString: UseDevelopmentStorage=true;DevelopmentStorageProxyUri=http://azurite
+      Storage__Containers__Finalized: ${STORAGE_FINALIZED_CONTAINER:-videos-private}
+      DataDirectory: /data
+      Hls__AzureEnabled: ${HLS_AZURE_ENABLED:-true}
+      Hls__IntervalSeconds: ${HLS_INTERVAL_SECONDS:-30}
+    volumes:
+      - portal-data:/data:ro
+    healthcheck:
+      disable: true

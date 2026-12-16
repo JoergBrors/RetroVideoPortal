@@ -32,11 +32,13 @@ else
             @if (Model.ExternalPlayerUrl is not null && Model.PlaybackSessionId is not null)
             {
                 <video id="sharedVideo" class="video-player" controls playsinline preload="metadata" crossorigin="anonymous"
-                    data-source="@Model.ExternalPlayerUrl" data-sas-expires="@Model.PlaybackSasExpiresUtc.ToUnixTimeMilliseconds()"
+                    data-source="@Model.ExternalPlayerUrl" data-hls="@Model.HlsUrl" data-sas-expires="@Model.PlaybackSasExpiresUtc.ToUnixTimeMilliseconds()"
                     data-renew-url="/api/playback/@Model.Share.Id/@Model.PlaybackSessionId/renew"
                     data-heartbeat-url="/api/playback/@Model.Share.Id/@Model.PlaybackSessionId/heartbeat"
                     data-heartbeat-seconds="@Model.HeartbeatIntervalSeconds" data-renew-lead-seconds="@Model.RenewalLeadSeconds"
                     aria-label="Video @Model.VideoTitle"></video>
+                <p id="streamInfo" class="muted" hidden></p>
+                <p id="playlistInfo" hidden><a id="playlistLink" download>Playlist herunterladen</a></p>
                 <p id="playbackStatus" class="notice" role="status" aria-live="polite">Video wird direkt aus dem privaten Blob Storage geladen. Übertragung: unbekannt; Player-Telemetrie wird als clientseitige Meldung gekennzeichnet.</p>
                 <form id="playbackAntiforgery" hidden>@Html.AntiForgeryToken()</form>
             }
@@ -66,4 +68,5 @@ else
         }
     }
 }
+@if (Model.HlsUrl is not null) { <script src="/lib/hls/hls.light.min.js" defer></script> }
 <script src="/js/playback.js" defer></script>

@@ -15,6 +15,7 @@
     let sending = false;
     let stopped = false;
     let lastPeriodicHeartbeat = 0;
+    let hls = null;
 
     function show(message, error = false) {
         status.textContent = message;
@@ -64,6 +65,7 @@
         stopped = true;
         clearTimeout(timer);
         video.pause();
+        hls?.destroy();
         video.removeAttribute('src');
         video.load();
         show(message, true);
@@ -128,11 +130,97 @@
     window.setInterval(() => {
         if (!document.hidden && !stopped && !video.ended) void sendHeartbeat();
     }, heartbeatSeconds * 1000);
-    window.addEventListener('pagehide', () => { state = 'Interrupted'; void sendHeartbeat(true); });
+    // INTERRUPTED is derived server-side from missing heartbeats; a client-claimed
+    // Interrupted state is rejected (HTTP 400). Send the last real state instead.
+    window.addEventListener('pagehide', () => { void sendHeartbeat(true); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) void sendHeartbeat(); });
 
-    video.src = video.dataset.source;
-    video.load();
-    scheduleRenewal();
-    show('Direkt-Streaming aktiv · Übertragungs-Bytes: unbekannt');
+    function startProgressive() {
+        video.src = video.dataset.source;
+        video.load();
+        scheduleRenewal();
+        show('Direkt-Streaming aktiv · Übertragungs-Bytes: unbekannt');
+    }
+    // Anzeige, was gerade gestreamt wird, und Mindestpuffer bei schlechter Verbindung.
+    const minimumBufferSeconds = 40;
+    function bufferedAhead() {
+        for (let i = 0; i < video.buffered.length; i++) {
+            if (video.buffered.start(i) <= video.currentTime + 0.5 && video.buffered.end(i) > video.currentTime) return video.buffered.end(i) - video.currentTime;
+        }
+        return 0;
+    }
+    function watchStream() {
+        const info = document.getElementById('streamInfo');
+        let holding = false;
+        const target = () => Math.max(0, Math.min(minimumBufferSeconds, (video.duration || minimumBufferSeconds) - video.currentTime - 1));
+        const kbit = value => Math.round(value / 1000).toLocaleString('de-DE') + ' kbit/s';
+        function update() {
+            if (stopped || !hls) { info.hidden = true; document.getElementById('playlistInfo').hidden = true; holding = false; return; }
+            // Die Stufe an der Abspielposition; die zuletzt geladene kann schon eine andere sein.
+            const level = hls.levels[hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel];
+            const ahead = bufferedAhead();
+            if (holding && ahead >= target()) {
+                holding = false;
+                video.play().catch(() => show('Puffer gefüllt. Bitte Wiedergabe starten.'));
+            }
+            const parts = [];
+            if (level) parts.push('Stufe ' + Math.min(level.width, level.height) + 'p (' + level.width + '×' + level.height + ', bis ' + kbit(level.bitrate) + ')');
+            parts.push('Puffer ' + Math.floor(ahead) + ' s');
+            if (hls.bandwidthEstimate) parts.push('Leitung geschätzt ' + kbit(hls.bandwidthEstimate));
+            info.textContent = parts.join(' · ');
+            info.hidden = false;
+            // Die Playlist der laufenden Stufe; sie enthält befristete Segment-Links wie der Streaming-Link.
+            if (level?.uri) {
+                const url = new URL(level.uri, window.location.href);
+                const name = url.pathname.split('/').slice(-2).join('/');
+                const link = document.getElementById('playlistLink');
+                link.href = url.href;
+                link.download = name.replace('/', '-');
+                link.textContent = 'Playlist ' + name + ' herunterladen';
+                document.getElementById('playlistInfo').hidden = false;
+            }
+            if (holding) show('Langsame Verbindung: Puffer wird gefüllt (' + Math.floor(ahead) + ' von ' + Math.ceil(target()) + ' s). „Abspielen“ startet sofort.');
+        }
+        video.addEventListener('waiting', () => {
+            if (holding || stopped || !hls || video.seeking || video.paused) return;
+            const level = hls.levels[hls.loadLevel];
+            // Bei reichlich Bandbreite ist der Puffer sofort wieder voll; dann nicht anhalten.
+            if (level && hls.bandwidthEstimate > level.bitrate * 2) return;
+            holding = true;
+            video.pause();
+        });
+        // Drückt die Person selbst auf Abspielen, wird nicht weiter gewartet.
+        video.addEventListener('play', () => { holding = false; });
+        window.setInterval(update, 1000);
+    }
+
+    // HLS passt die Qualität an die Bandbreite an; bei jedem endgültigen Fehler bleibt die MP4.
+    const hlsUrl = video.dataset.hls;
+    if (hlsUrl && window.Hls?.isSupported()) {
+        // Großer Vorlauf gegen Schwankungen der Leitung; vorsichtiger Start, damit nicht zuerst eine hohe Stufe lädt.
+        hls = new window.Hls({
+            capLevelToPlayerSize: true,
+            maxBufferLength: 90,
+            maxMaxBufferLength: 300,
+            maxBufferSize: 150 * 1000 * 1000,
+            backBufferLength: 30,
+            abrEwmaDefaultEstimate: 500000,
+            abrBandWidthFactor: 0.8,
+            abrBandWidthUpFactor: 0.6
+        });
+        let recovered = false;
+        hls.on(window.Hls.Events.ERROR, (_, data) => {
+            if (!data.fatal || stopped) return;
+            if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !recovered) { recovered = true; hls.recoverMediaError(); return; }
+            hls.destroy();
+            hls = null;
+            startProgressive();
+        });
+        watchStream();
+        hls.loadSource(hlsUrl);
+        hls.attachMedia(video);
+    } else {
+        // Ohne Media Source (z. B. älteres iOS) bleibt die MP4 samt SAS-Erneuerung.
+        startProgressive();
+    }
 })();

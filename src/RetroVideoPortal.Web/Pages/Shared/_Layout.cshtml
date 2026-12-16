@@ -16,7 +16,7 @@
         {
             @if (User.IsInRole("Admin"))
             {
-                <a asp-page="/Admin/Index">Benutzer &amp; System</a>
+                <a asp-page="/Admin/Index">Benutzer &amp; System</a><a asp-page="/Admin/Transcoding">Videokonvertierung</a>
             }
             @if (User.IsInRole("Uploader") || User.IsInRole("Admin"))
             {

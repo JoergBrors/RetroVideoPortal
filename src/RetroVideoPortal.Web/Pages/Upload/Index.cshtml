@@ -17,9 +17,9 @@
         <label>Titel<input id="videoTitle" maxlength="120" required placeholder="Projektbesprechung" /></label>
         <label>Beschreibung<textarea id="videoDescription" maxlength="2000"></textarea></label>
     </div>
-    <div id="dropArea" class="upload-drop" tabindex="0" aria-label="MP4-Datei ablegen oder auswählen">
-        <p>▣ MP4 hier ablegen oder auswählen</p>
-        <input id="videoFile" type="file" accept=".mp4,video/mp4" required />
+    <div id="dropArea" class="upload-drop" tabindex="0" aria-label="MP4- oder WMV-Datei ablegen oder auswählen">
+        <p>▣ MP4 oder WMV hier ablegen oder auswählen</p>
+        <input id="videoFile" type="file" accept=".mp4,.wmv,video/mp4,video/x-ms-wmv" required />
         <div class="upload-buttons">
             <button type="button" id="galleryButton">Galerie / Dateien</button>
             <button type="button" id="cameraButton">Kamera aufnehmen</button>
@@ -27,6 +27,32 @@
         </div>
         <p class="muted">Auf Mobilgeräten hängt Kamera/Galerie vom Browser und Betriebssystem ab. Cloud-Auswahl nutzt den System-Dateidialog; es gibt keine direkte Cloud-Integration.</p>
     </div>
+    <section class="box" id="framePanel" hidden>
+        <h2>Vorschau</h2>
+        <div id="frameStrip" class="frame-strip" aria-label="Standbilder aus dem Video"></div>
+        <p id="frameInfo" class="muted" role="status" aria-live="polite"></p>
+        <div class="upload-buttons actions"><button type="button" id="describeButton" hidden>Beschreibung vorschlagen (KI)</button></div>
+        <div id="describeResult" class="box" hidden>
+            <p><strong id="describeTitle"></strong></p>
+            <p id="describeText"></p>
+            <button type="button" id="describeApply">Vorschlag übernehmen</button>
+        </div>
+        <div id="describeBatchRow" hidden><label><span><input type="checkbox" id="describeBatch" /> Nach dem Upload per OpenAI-Batch beschreiben (halber Preis, Ergebnis bis 24 Stunden). Dafür werden Standbilder an den externen Dienst OpenAI übertragen.</span></label></div>
+        <p id="describeStatus" class="muted" role="status" aria-live="polite"></p>
+    </section>
+    <section class="box" id="recordPanel" hidden>
+        <h2>Video aufnehmen</h2>
+        <p class="muted">Nimmt lokal im Browser als MP4 auf. Erst „Upload starten“ überträgt die Aufnahme, direkt in den privaten Storage. Die Aufnahme liegt bis dahin im Arbeitsspeicher des Browsers; längere Aufnahmen daher lieber mit der Kamera-App erstellen. Automatischer Stopp nach 60 Minuten.</p>
+        <video id="recordPreview" class="video-player" muted playsinline hidden aria-label="Aufnahmevorschau"></video>
+        <div class="upload-buttons actions">
+            <button type="button" id="recordCameraButton">Kamera + Mikrofon</button>
+            <button type="button" id="recordScreenButton">Bildschirm</button>
+            <button type="button" id="recordPauseButton" disabled>Pause</button>
+            <button type="button" id="recordStopButton" disabled>Aufnahme beenden</button>
+        </div>
+        <p id="recordStatus" class="muted" role="status" aria-live="polite"></p>
+        <p><a id="recordSaveLink" hidden>Aufnahme lokal speichern</a></p>
+    </section>
     <section class="box">
         <h2>Uploadstatus</h2>
         <p id="uploadStatus" class="message" role="status" aria-live="polite">Datei auswählen, dann Upload starten.</p>
@@ -53,5 +79,9 @@
     </form>
 </section>
 @section Scripts {
+    <script src="~/js/rvp-common.js" asp-append-version="true"></script>
+    <script src="~/js/rvp-recorder.js" asp-append-version="true"></script>
+    <script src="~/js/rvp-frames.js" asp-append-version="true"></script>
+    <script src="~/js/rvp-describe.js" asp-append-version="true"></script>
     <script src="~/js/upload.js" asp-append-version="true"></script>
 }

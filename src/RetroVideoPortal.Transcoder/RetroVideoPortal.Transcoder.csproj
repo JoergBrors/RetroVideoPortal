@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
+    <ProjectReference Include="..\RetroVideoPortal.Infrastructure\RetroVideoPortal.Infrastructure.csproj" />
+  </ItemGroup>
+  <!-- Die Veröffentlichungsskripte betten das zuvor gebaute Tray-Programm ein, damit ein einziger Download genügt. -->
+  <ItemGroup Condition="'$(EmbedTray)' != ''">
+    <EmbeddedResource Include="$(EmbedTray)" LogicalName="rvp-worker-tray" />
+  </ItemGroup>
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>rvp-worker</AssemblyName>
+    <Version>1.1.2</Version>
+    <!-- Dieselbe Versionsangabe in Docker (ohne Git) und bei den Agenten; die Prüfsumme unterscheidet die Builds. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+</Project>

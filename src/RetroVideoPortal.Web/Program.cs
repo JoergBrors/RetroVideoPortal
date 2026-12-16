@@ -1,3 +1,5 @@
+using RetroVideoPortal.Infrastructure.Workers;
+using RetroVideoPortal.Web;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json.Serialization;
@@ -12,6 +14,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using RetroVideoPortal.Core;
+using RetroVideoPortal.Infrastructure.Ai;
 using RetroVideoPortal.Infrastructure.Email;
 using RetroVideoPortal.Infrastructure.Persistence;
 using RetroVideoPortal.Infrastructure.Security;
@@ -28,7 +31,9 @@ Directory.CreateDirectory(dataDirectory);
 // Admin-managed, non-secret runtime parameters live on the persistent data volume.
 // The provider is added after environment variables so the admin screen is the source
 // of truth for editable runtime settings while secrets remain in environment/secret stores.
+var environmentPublicEndpoint = builder.Configuration["Storage:PublicBlobEndpoint"];
 builder.Configuration.AddJsonFile(Path.Combine(dataDirectory, "admin-settings.json"), optional: true, reloadOnChange: false);
+builder.Configuration.AddInMemoryCollection(StorageModeConfiguration.Overrides(builder.Configuration, environmentPublicEndpoint));
 var sqlitePath = builder.Configuration["Database:Path"] ?? Path.Combine(dataDirectory, "portal.db");
 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(sqlitePath))!);
 
@@ -56,6 +61,21 @@ builder.Services.AddSingleton(sp =>
 builder.Services.AddSingleton<TablePortalStore>();
 builder.Services.AddSingleton<IPortalStore>(sp => sp.GetRequiredService<TablePortalStore>());
 builder.Services.AddSingleton<BlobVideoStorage>();
+builder.Services.AddSingleton<HlsService>();
+// Worker-API (Paket P1): Jobwarteschlange und Maschinenidentitäten in der Table-Infrastruktur.
+var workerApiEnabled = builder.Configuration.GetValue("Workers:ApiEnabled", false);
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<IDocumentStore<TranscodeJob>>(sp => new TableDocumentStore<TranscodeJob>(sp.GetRequiredService<TableServiceClient>(), "TranscodeJobs"));
+builder.Services.AddSingleton<IDocumentStore<WorkerRecord>>(sp => new TableDocumentStore<WorkerRecord>(sp.GetRequiredService<TableServiceClient>(), "TranscodeWorkers"));
+builder.Services.AddSingleton<TranscodeJobQueue>();
+builder.Services.AddSingleton<WorkerRegistry>();
+builder.Services.AddSingleton(new AgentDownloads(builder.Configuration["Workers:AgentDirectory"] ?? Path.Combine(AppContext.BaseDirectory, "agents")));
+builder.Services.AddSingleton<TranscodeSettingsService>();
+if (workerApiEnabled)
+{
+    builder.Services.AddSingleton<TranscodePublisher>();
+    builder.Services.AddHostedService<TranscodeMaintenanceService>();
+}
 builder.Services.AddScoped<UploadCoordinator>();
 builder.Services.AddSingleton<IPortalMailSender, SmtpPortalMailSender>();
 builder.Services.AddSingleton(sp => new PortalSecrets(sp.GetRequiredService<IConfiguration>(), builder.Environment.ContentRootPath));
@@ -108,6 +128,48 @@ builder.Services.AddOptions<UploadRuntimeSettings>()
     .Validate(settings => settings.MaxPollIntervalMs >= settings.VerificationPollIntervalMs,
         "Upload:MaxPollIntervalMs must be at least Upload:VerificationPollIntervalMs.")
     .ValidateOnStart();
+builder.Services.AddOptions<AiDescriptionSettings>()
+    .Bind(builder.Configuration.GetSection("AiDescription"))
+    .ValidateDataAnnotations()
+    .Validate(settings => !settings.Enabled || settings.IsExternal || settings.IsEndpointAllowed(),
+        "AiDescription:Endpoint muss für Ollama auf einen lokalen, in AllowedHosts erlaubten Host zeigen.")
+    .Validate(settings => !settings.Enabled || !settings.IsExternal || !string.IsNullOrWhiteSpace(settings.ApiKey),
+        "AiDescription:ApiKey fehlt für den Anbieter OpenAI.")
+    .Validate(settings => !settings.Enabled || !settings.IsExternal || settings.IsWithinBudget(),
+        "AiDescription überschreitet MaxCostPerImageEur (Preise, MaxOutputTokens oder Modell prüfen).")
+    .ValidateOnStart();
+if (builder.Configuration["AiDescription:Provider"] == "OpenAI")
+    builder.Services.AddHttpClient<IImageDescriptionProvider, OpenAiImageDescriptionProvider>((sp, client) =>
+        {
+            var settings = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AiDescriptionSettings>>().Value;
+            client.BaseAddress = OpenAiImageDescriptionProvider.BaseAddress;
+            client.Timeout = TimeSpan.FromSeconds(settings.TimeoutSeconds);
+            if (!string.IsNullOrWhiteSpace(settings.ApiKey))
+                client.DefaultRequestHeaders.Authorization = new("Bearer", settings.ApiKey.Trim());
+        })
+        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+else
+    builder.Services.AddHttpClient<IImageDescriptionProvider, OllamaImageDescriptionProvider>((sp, client) =>
+    {
+        var settings = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AiDescriptionSettings>>().Value;
+        if (settings.IsEndpointAllowed()) client.BaseAddress = new Uri(settings.Endpoint.TrimEnd('/') + "/");
+        client.Timeout = TimeSpan.FromSeconds(settings.TimeoutSeconds);
+    })
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false });
+builder.Services.AddScoped<ImageDescriptionService>();
+builder.Services.AddHttpClient(DescriptionBatchService.HttpClientName, (sp, client) =>
+    {
+        var settings = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AiDescriptionSettings>>().Value;
+        client.BaseAddress = OpenAiImageDescriptionProvider.BaseAddress;
+        client.Timeout = TimeSpan.FromSeconds(settings.TimeoutSeconds);
+        if (!string.IsNullOrWhiteSpace(settings.ApiKey))
+            client.DefaultRequestHeaders.Authorization = new("Bearer", settings.ApiKey.Trim());
+    })
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+builder.Services.AddSingleton(sp => new DescriptionBatchService(sp.GetRequiredService<IHttpClientFactory>(),
+    sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AiDescriptionSettings>>(), Path.Combine(dataDirectory, "ai-batch"),
+    sp.GetRequiredService<ILogger<DescriptionBatchService>>()));
+builder.Services.AddHostedService<DescriptionBatchWorker>();
 builder.Services.AddRazorPages(options =>
 {
     options.Conventions.AuthorizeFolder("/Admin", "Administrator");
@@ -175,6 +237,7 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("upload-finalize", context => ByUser(context, rateLimits.UploadFinalize));
     options.AddPolicy("playback-telemetry", context => ByIp(context, rateLimits.PlaybackTelemetry));
     options.AddPolicy("general-api", context => ByUser(context, rateLimits.GeneralApi));
+    options.AddPolicy("ai-describe", context => ByUser(context, rateLimits.AiDescription));
 });
 builder.Services.AddHealthChecks().AddCheck<PortalDatabaseHealthCheck>("portal-dependencies");
 
@@ -195,6 +258,9 @@ app.Use(async (context, next) =>
 {
     context.Response.Headers["Referrer-Policy"] = "no-referrer";
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    // Clickjacking/injection hardening that cannot break existing pages; a full script CSP needs a browser test first.
+    context.Response.Headers["Content-Security-Policy"] = "frame-ancestors 'none'; base-uri 'self'; object-src 'none'";
+    context.Response.Headers["X-Frame-Options"] = "DENY";
     if (context.Request.Path.StartsWithSegments("/r"))
     {
         context.Response.Headers.CacheControl = "no-store, no-cache, max-age=0";
@@ -250,48 +316,150 @@ app.MapHealthChecks("/health", new HealthCheckOptions
     }
 });
 app.MapRazorPages();
+if (workerApiEnabled) app.MapWorkerApi(allowHttp: app.Environment.IsDevelopment());
 
-app.MapPost("/api/uploads/start", async (HttpContext http, IAntiforgery antiforgery, UserManager<PortalUser> users,
-    UploadCoordinator uploads, UploadStartRequest request, CancellationToken ct) =>
+// Gemeinsame Uploader-API: Uploader-Rolle, aktiver Benutzer und (für schreibende Methoden)
+// CSRF-Prüfung gelten einheitlich für alle Endpunkte der Gruppen. Rate-Limit-Policies bleiben
+// bewusst pro Endpunkt getrennt (Start, SAS, Fortschritt, Status, Finalisierung).
+RouteGroupBuilder UploaderGroup(string prefix) => app.MapGroup(prefix)
+    .RequireAuthorization("Uploader")
+    .AddEndpointFilter(async (EndpointFilterInvocationContext context, EndpointFilterDelegate next) =>
+    {
+        var http = context.HttpContext;
+        if (!await IsUploaderAsync(http, http.RequestServices.GetRequiredService<UserManager<PortalUser>>()))
+            return (object?)Results.Forbid();
+        if (!HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method) &&
+            !await ValidateAntiforgeryAsync(http, http.RequestServices.GetRequiredService<IAntiforgery>()))
+            return (object?)Results.BadRequest(new { error = "Sitzung abgelaufen. Bitte Seite neu laden." });
+        return await next(context);
+    });
+var uploadApi = UploaderGroup("/api/uploads");
+static bool TryDecodeImages(DescribeImagesRequest request, out List<byte[]> images)
 {
-    if (!await IsUploaderAsync(http, users)) return Results.Forbid();
-    if (!await ValidateAntiforgeryAsync(http, antiforgery)) return Results.BadRequest(new { error = "Sitzung abgelaufen. Bitte Seite neu laden." });
-    try { return Results.Ok(await uploads.StartAsync(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!, request, ct)); }
+    images = [];
+    if (request.Images is null || request.Images.Count > 12) return false;
+    foreach (var encoded in request.Images)
+    {
+        if (encoded is null || encoded.Length > 360_000) return false;
+        try { images.Add(Convert.FromBase64String(encoded)); }
+        catch (FormatException) { return false; }
+    }
+    return true;
+}
+var videosApi = UploaderGroup("/api/videos");
+
+// Stand der Konvertierung für die eigene Videobibliothek.
+videosApi.MapGet("/conversion", async (HttpContext http, IPortalStore store, HlsService hls, TranscodeJobQueue queue, WorkerRegistry registry, CancellationToken ct) =>
+{
+    var result = new List<object>();
+    var jobs = hls.Enabled ? TranscodeStatusView.ForVideos(await queue.ListAsync(ct), await registry.ListAsync(ct), DateTimeOffset.UtcNow) : [];
+    if (hls.Enabled)
+        foreach (var video in await store.ListVideosAsync(OwnerId(http), includeArchived: true, ct))
+        {
+            var status = await hls.GetConversionAsync(video.BlobName, ct);
+            // Auftragsdaten (Worker, Phase, Geschwindigkeit) ergänzen den Dateistatus, ersetzen ihn nie: Bereit gilt erst nach Veröffentlichung.
+            if (!status.Final && jobs.TryGetValue(video.BlobName, out var info))
+                status = status with { Text = info.Text, Percent = info.Percent ?? status.Percent };
+            result.Add(new { id = video.Id, status.Text, status.Percent, status.Final });
+        }
+    http.Response.Headers.CacheControl = "no-store";
+    return Results.Ok(result);
+}).RequireRateLimiting("general-api");
+
+// Vorschaubilder: kleine, vom Browser erzeugte JPEGs (keine Videodaten), nur für den Besitzer.
+// KI-Beschreibung einzelner Standbilder: standardmäßig aus; lokal (Ollama) oder OpenAI mit Einwilligung je Aufruf. Ergebnis ist ein unverifizierter Vorschlag.
+var describeApi = UploaderGroup("/api/describe");
+describeApi.MapGet("/status", (ImageDescriptionService ai) => Results.Ok(ai.Status)).RequireRateLimiting("general-api");
+// Batch: Auftrag je Video einreihen (halber Preis, Ergebnis bis 24 h in der Videobibliothek).
+describeApi.MapGet("/batch", async (HttpContext http, DescriptionBatchService batches, CancellationToken ct) =>
+    Results.Ok(await batches.ListAsync(OwnerId(http), ct))).RequireRateLimiting("general-api");
+describeApi.MapPost("/batch/{videoId}", async (string videoId, DescribeImagesRequest request, HttpContext http,
+    IPortalStore store, DescriptionBatchService batches, CancellationToken ct) =>
+{
+    if (await store.GetVideoAsync(OwnerId(http), videoId, ct) is null) return Results.NotFound();
+    if (!TryDecodeImages(request, out var images)) return Results.BadRequest(new { error = "Ungültige oder zu große Bilddaten.", code = "INVALID_IMAGE" });
+    try { return Results.Accepted("/api/describe/batch", await batches.EnqueueAsync(OwnerId(http), videoId, images, request.ExternalConsent, ct)); }
+    catch (AiDescriptionDisabledException) { return Results.Json(new { error = "Die Batch-Beschreibung ist nicht aktiviert.", code = "AI_DISABLED" }, statusCode: StatusCodes.Status503ServiceUnavailable); }
+    catch (AiDescriptionConsentException e) { return Results.BadRequest(new { error = e.Message, code = "AI_CONSENT_REQUIRED" }); }
+    catch (InvalidDataException e) { return Results.BadRequest(new { error = e.Message, code = "INVALID_IMAGE" }); }
+}).RequireRateLimiting("ai-describe");
+
+describeApi.MapPost("", async (DescribeImagesRequest request, HttpContext http, ImageDescriptionService ai, CancellationToken ct) =>
+{
+    if (!TryDecodeImages(request, out var images)) return Results.BadRequest(new { error = "Ungültige oder zu große Bilddaten.", code = "INVALID_IMAGE" });
+    try { return Results.Ok(await ai.DescribeAsync(images, ct, request.ExternalConsent)); }
+    catch (AiDescriptionConsentException e) { return Results.BadRequest(new { error = e.Message, code = "AI_CONSENT_REQUIRED" }); }
+    catch (AiDescriptionDisabledException) { return Results.Json(new { error = "Die KI-Beschreibung ist nicht aktiviert.", code = "AI_DISABLED" }, statusCode: StatusCodes.Status503ServiceUnavailable); }
+    catch (AiDescriptionBusyException)
+    {
+        http.Response.Headers.RetryAfter = "5";
+        return Results.Json(new { error = "Es läuft bereits eine Beschreibung. Bitte gleich erneut versuchen.", code = "AI_BUSY" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+    catch (InvalidDataException e) { return Results.BadRequest(new { error = e.Message, code = "INVALID_IMAGE" }); }
+    catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+    { return Results.Json(new { error = "Das Bildmodell ist nicht erreichbar, zu langsam oder hat abgelehnt.", code = "AI_UNAVAILABLE" }, statusCode: StatusCodes.Status502BadGateway); }
+}).RequireRateLimiting("ai-describe");
+
+videosApi.MapPost("/{id}/thumbnail", async (string id, HttpContext http, IPortalStore store, BlobVideoStorage blobs, CancellationToken ct) =>
+{
+    if (!string.Equals(http.Request.ContentType?.Split(';')[0].Trim(), "image/jpeg", StringComparison.OrdinalIgnoreCase))
+        return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+    if (http.Request.ContentLength is > VideoThumbnails.MaxBytes) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+    var video = await store.GetVideoAsync(OwnerId(http), id, ct);
+    if (video is null) return Results.NotFound();
+    using var buffer = new MemoryStream();
+    var chunk = new byte[16 * 1024];
+    int read;
+    while ((read = await http.Request.Body.ReadAsync(chunk, ct)) > 0)
+    {
+        if (buffer.Length + read > VideoThumbnails.MaxBytes) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        buffer.Write(chunk, 0, read);
+    }
+    var data = buffer.ToArray();
+    if (!VideoThumbnails.IsJpeg(data)) return Results.BadRequest(new { error = "Das Vorschaubild ist kein gültiges JPEG." });
+    await blobs.SaveThumbnailAsync(video.BlobName, data, ct);
+    return Results.NoContent();
+}).RequireRateLimiting("general-api");
+
+videosApi.MapGet("/{id}/thumbnail", async (string id, HttpContext http, IPortalStore store, BlobVideoStorage blobs, CancellationToken ct) =>
+{
+    var video = await store.GetVideoAsync(OwnerId(http), id, ct);
+    if (video is null) return Results.NotFound();
+    var data = await blobs.ReadThumbnailAsync(video.BlobName, ct);
+    if (data is null) return Results.NotFound();
+    http.Response.Headers.CacheControl = "private, max-age=3600";
+    return Results.File(data, "image/jpeg");
+}).RequireRateLimiting("general-api");
+
+uploadApi.MapPost("/start", async (HttpContext http, UploadCoordinator uploads, UploadStartRequest request, CancellationToken ct) =>
+{
+    try { return Results.Ok(await uploads.StartAsync(OwnerId(http), request, ct)); }
     catch (Exception e) when (e is InvalidDataException or InvalidOperationException or KeyNotFoundException)
     { return Results.BadRequest(new { error = e.Message }); }
-}).RequireAuthorization("Uploader").RequireRateLimiting("upload-initialization");
+}).RequireRateLimiting("upload-initialization");
 
-app.MapPost("/api/uploads/{id}/sas", async (string id, HttpContext http, IAntiforgery antiforgery,
-    UserManager<PortalUser> users, UploadCoordinator uploads, CancellationToken ct) =>
+uploadApi.MapPost("/{id}/sas", async (string id, HttpContext http, UploadCoordinator uploads, CancellationToken ct) =>
 {
-    if (!await IsUploaderAsync(http, users)) return Results.Forbid();
-    if (!await ValidateAntiforgeryAsync(http, antiforgery)) return Results.BadRequest(new { error = "Sitzung abgelaufen. Bitte Seite neu laden." });
-    try { return Results.Ok(await uploads.CreateUploadSasAsync(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!, id, ct)); }
+    try { return Results.Ok(await uploads.CreateUploadSasAsync(OwnerId(http), id, ct)); }
     catch (KeyNotFoundException) { return Results.NotFound(); }
     catch (InvalidOperationException e) { return Results.BadRequest(new { error = e.Message }); }
-}).RequireAuthorization("Uploader").RequireRateLimiting("sas-creation");
+}).RequireRateLimiting("sas-creation");
 
-app.MapPost("/api/uploads/{id}/progress", async (string id, HttpContext http, IAntiforgery antiforgery,
-    UserManager<PortalUser> users, UploadCoordinator uploads, UploadProgressRequest request, CancellationToken ct) =>
+uploadApi.MapPost("/{id}/progress", async (string id, HttpContext http, UploadCoordinator uploads, UploadProgressRequest request, CancellationToken ct) =>
 {
-    if (!await IsUploaderAsync(http, users)) return Results.Forbid();
-    if (!await ValidateAntiforgeryAsync(http, antiforgery)) return Results.BadRequest(new { error = "Sitzung abgelaufen. Bitte Seite neu laden." });
-    try { return Results.Ok(await uploads.ReportProgressAsync(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!, id, request, ct)); }
+    try { return Results.Ok(await uploads.ReportProgressAsync(OwnerId(http), id, request, ct)); }
     catch (KeyNotFoundException) { return Results.NotFound(); }
     catch (Exception e) when (e is InvalidDataException or InvalidOperationException) { return Results.BadRequest(new { error = e.Message }); }
-}).RequireAuthorization("Uploader").RequireRateLimiting("upload-progress");
+}).RequireRateLimiting("upload-progress");
 
-app.MapPost("/api/uploads/{id}/complete", async (string id, HttpContext http, IAntiforgery antiforgery,
-    UserManager<PortalUser> users, UploadCoordinator uploads, CancellationToken ct) =>
+uploadApi.MapPost("/{id}/complete", async (string id, HttpContext http, UploadCoordinator uploads, CancellationToken ct) =>
 {
-    if (!await IsUploaderAsync(http, users)) return Results.Forbid();
-    if (!await ValidateAntiforgeryAsync(http, antiforgery)) return Results.BadRequest(new { error = "Sitzung abgelaufen. Bitte Seite neu laden." });
     app.Logger.LogInformation("Upload.FinalizeRequested UploadId {UploadId} CorrelationId {CorrelationId}", id, http.TraceIdentifier);
     app.Logger.LogInformation("Upload.TransferCompleted UploadId {UploadId} Source {Source}", id, "ClientCommitReported");
-    try { return Results.Ok(await uploads.CompleteAsync(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!, id, ct)); }
+    try { return Results.Ok(await uploads.CompleteAsync(OwnerId(http), id, ct)); }
     catch (UploadVerificationInProgressException e)
     {
-        var state = await uploads.GetProgressAsync(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!, id, ct);
+        var state = await uploads.GetProgressAsync(OwnerId(http), id, ct);
         return Results.Accepted($"/api/uploads/{id}/status", new { uploadId = id, status = state.Status.ToString(), message = e.Message });
     }
     catch (Azure.RequestFailedException e)
@@ -313,27 +481,26 @@ app.MapPost("/api/uploads/{id}/complete", async (string id, HttpContext http, IA
             return Results.Problem("Der Storage-Server unterstützt die benötigte serverseitige Kopieroperation nicht (APINotImplemented). Die Datei wurde nicht freigegeben; bitte Azurite aktualisieren oder Azure Blob Storage verwenden.", statusCode: StatusCodes.Status502BadGateway);
         return Results.Problem("Die Videoprüfung konnte Storage-seitig nicht abgeschlossen werden. Bitte Fortsetzen wählen; die bestätigten Upload-Blöcke bleiben erhalten.", statusCode: StatusCodes.Status502BadGateway);
     }
-    catch (Exception e) when (e is InvalidDataException or InvalidOperationException or KeyNotFoundException or IOException)
-    { return Results.BadRequest(new { error = e.Message }); }
-}).RequireAuthorization("Uploader").RequireRateLimiting("upload-finalize");
+    // Only a definitive content/size check failure lets the browser discard the session.
+    // Concurrency, state or transient storage-consistency errors keep the upload resumable.
+    catch (InvalidDataException e)
+    { return Results.BadRequest(new { error = e.Message, code = "VALIDATION_FAILED" }); }
+    catch (Exception e) when (e is InvalidOperationException or KeyNotFoundException or IOException)
+    { return Results.BadRequest(new { error = e.Message, code = "FINALIZATION_NOT_POSSIBLE" }); }
+}).RequireRateLimiting("upload-finalize");
 
-app.MapGet("/api/uploads/{id}/status", async (string id, HttpContext http, UserManager<PortalUser> users,
-    UploadCoordinator uploads, CancellationToken ct) =>
+uploadApi.MapGet("/{id}/status", async (string id, HttpContext http, UploadCoordinator uploads, CancellationToken ct) =>
 {
-    if (!await IsUploaderAsync(http, users)) return Results.Forbid();
-    try { return Results.Ok(await uploads.GetProgressAsync(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!, id, ct)); }
+    try { return Results.Ok(await uploads.GetProgressAsync(OwnerId(http), id, ct)); }
     catch (KeyNotFoundException) { return Results.NotFound(); }
-}).RequireAuthorization("Uploader").RequireRateLimiting("upload-status");
+}).RequireRateLimiting("upload-status");
 
-app.MapDelete("/api/uploads/{id}", async (string id, HttpContext http, IAntiforgery antiforgery,
-    UserManager<PortalUser> users, UploadCoordinator uploads, CancellationToken ct) =>
+uploadApi.MapDelete("/{id}", async (string id, HttpContext http, UploadCoordinator uploads, CancellationToken ct) =>
 {
-    if (!await IsUploaderAsync(http, users)) return Results.Forbid();
-    if (!await ValidateAntiforgeryAsync(http, antiforgery)) return Results.BadRequest(new { error = "Sitzung abgelaufen. Bitte Seite neu laden." });
-    try { await uploads.CancelAsync(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!, id, ct); return Results.NoContent(); }
+    try { await uploads.CancelAsync(OwnerId(http), id, ct); return Results.NoContent(); }
     catch (Exception e) when (e is InvalidOperationException or KeyNotFoundException)
     { return Results.BadRequest(new { error = e.Message }); }
-}).RequireAuthorization("Uploader").RequireRateLimiting("general-api");
+}).RequireRateLimiting("general-api");
 
 app.MapGet("/watch/{shareId}", async (string shareId, HttpContext http, ShareWorkflow workflow,
     IPortalStore store, BlobVideoStorage blobs, CancellationToken ct) =>
@@ -350,6 +517,21 @@ app.MapGet("/watch/{shareId}", async (string shareId, HttpContext http, ShareWor
     return Results.Redirect(target.ToString(), permanent: false, preserveMethod: false);
 }).AllowAnonymous().RequireRateLimiting("general-api");
 
+// HLS: nur die kleinen Playlists laufen über das Portal; Segmente lädt der Browser direkt aus dem Storage.
+app.MapGet("/hls/{shareId}/{**path}", async (string shareId, string path, HttpContext http, ShareWorkflow workflow,
+    IPortalStore store, HlsService hls, CancellationToken ct) =>
+{
+    http.Response.Headers.CacheControl = "private, no-store";
+    var ticket = workflow.ReadAccessTicket(http.Request.Cookies["rvp-recipient"]);
+    if (ticket is null || ticket.Value.ShareId != shareId) return Results.Unauthorized();
+    var share = await store.GetShareAsync(shareId, ct);
+    if (share is null || share.Status != ShareStatus.Active) return Results.StatusCode(StatusCodes.Status410Gone);
+    var video = await store.GetVideoAsync(share.OwnerId, share.VideoVersionId, ct);
+    if (video is null || video.Id != share.VideoVersionId) return Results.NotFound();
+    var playlist = await hls.ReadPlaylistAsync(video.BlobName, path, share.ExpiresUtc, ct);
+    return playlist is null ? Results.NotFound() : Results.Text(playlist, "application/vnd.apple.mpegurl");
+}).AllowAnonymous().RequireRateLimiting("general-api");
+
 app.MapGet("/watch/{shareId}/download", async (string shareId, HttpContext http, ShareWorkflow workflow,
     IPortalStore store, BlobVideoStorage blobs, CancellationToken ct) =>
 {
@@ -361,7 +543,7 @@ app.MapGet("/watch/{shareId}/download", async (string shareId, HttpContext http,
     if (share is null || share.Status != ShareStatus.Active) return Results.StatusCode(StatusCodes.Status410Gone);
     var video = await store.GetVideoAsync(share.OwnerId, share.VideoVersionId, ct);
     if (video is null || video.Id != share.VideoVersionId) return Results.NotFound();
-    var target = await blobs.CreateDownloadSasAsync(video.BlobName, share.ExpiresUtc, _ => { }, ct);
+    var target = await blobs.CreateDownloadSasAsync(video.BlobName, share.ExpiresUtc, _ => { }, ct, video.FileName);
     return Results.Redirect(target.ToString(), permanent: false, preserveMethod: false);
 }).AllowAnonymous().RequireRateLimiting("general-api");
 
@@ -389,6 +571,13 @@ app.MapPost("/api/playback/{shareId}/{sessionId}/renew", async (string shareId, 
     catch (InvalidOperationException) { return Results.StatusCode(StatusCodes.Status410Gone); }
 }).AllowAnonymous().RequireRateLimiting("playback-telemetry");
 
+// Prüfsummen der Agent-Dateien schon beim Start im Hintergrund berechnen, damit die Workerseite nicht darauf wartet.
+_ = Task.Run(() =>
+{
+    try { app.Services.GetRequiredService<AgentDownloads>().List(); }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { app.Logger.LogWarning("Agent-Dateien nicht lesbar: {ErrorType}", e.GetType().Name); }
+});
+
 app.Run();
 
 static async Task<bool> IsUploaderAsync(HttpContext context, UserManager<PortalUser> users)
@@ -396,6 +585,8 @@ static async Task<bool> IsUploaderAsync(HttpContext context, UserManager<PortalU
     var user = await users.GetUserAsync(context.User);
     return user is { IsDisabled: false } && (context.User.IsInRole("Admin") || context.User.IsInRole("Uploader"));
 }
+
+static string OwnerId(HttpContext context) => context.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
 
 static string ClientIp(HttpContext context) => context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 

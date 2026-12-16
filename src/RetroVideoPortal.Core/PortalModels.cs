@@ -108,6 +108,7 @@ public interface IPortalStore
     Task<VideoVersion> AddVideoAsync(VideoVersion video, CancellationToken ct = default);
     Task DeleteVideoAsync(string ownerId, string videoId, CancellationToken ct = default);
     Task SetVideoArchivedAsync(string ownerId, string videoId, bool archived, CancellationToken ct = default);
+    Task SetVideoDescriptionAsync(string ownerId, string videoId, string description, CancellationToken ct = default);
     Task<ShareRecord> AddShareAsync(ShareRecord share, CancellationToken ct = default);
     Task<ShareRecord?> GetShareAsync(string shareId, CancellationToken ct = default);
     Task<ShareRecord?> FindShareByTokenDigestAsync(string tokenDigest, CancellationToken ct = default);

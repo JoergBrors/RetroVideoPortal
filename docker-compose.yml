@@ -8,6 +8,16 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_HTTP_PORTS: 8080
       DataDirectory: /data
+      Hls__Enabled: ${HLS_ENABLED:-true}
+      Workers__ApiEnabled: "true"
+      Workers__AzureEnabled: ${HLS_AZURE_ENABLED:-true}
+      Workers__Mode: ${WORKERS_MODE:-Local}
+      Workers__BootstrapFile: /bootstrap/local-worker.json
+      # Vorab gebaute Worker-Dateien zum Herunterladen in der Adminseite (nur lesend).
+      Workers__AgentDirectory: /agents
+      # Nur für externe Worker bei lokalem Storage: von außen erreichbare Adresse des Blob-Dienstes (kein localhost, kein Docker-Name).
+      Workers__TransferEndpoint: ${WORKERS_TRANSFER_ENDPOINT:-}
+      Workers__JobTimeoutMinutes: ${HLS_TIMEOUT_MINUTES:-180}
       Database__Path: /data/portal.db
       Storage__ConnectionString: UseDevelopmentStorage=true;DevelopmentStorageProxyUri=http://azurite
       Storage__PublicBlobEndpoint: http://localhost:${AZURITE_BLOB_PORT:-10000}
@@ -51,6 +61,15 @@ services:
       RateLimiting__PlaybackTelemetry__WindowSeconds: ${RATE_LIMIT_PLAYBACK_WINDOW_SECONDS:-60}
       RateLimiting__GeneralApi__PermitLimit: ${RATE_LIMIT_GENERAL_API_PERMIT_LIMIT:-120}
       RateLimiting__GeneralApi__WindowSeconds: ${RATE_LIMIT_GENERAL_API_WINDOW_SECONDS:-60}
+      RateLimiting__AiDescription__PermitLimit: ${RATE_LIMIT_AI_DESCRIPTION_PERMIT_LIMIT:-6}
+      RateLimiting__AiDescription__WindowSeconds: ${RATE_LIMIT_AI_DESCRIPTION_WINDOW_SECONDS:-60}
+      AiDescription__Enabled: ${AI_DESCRIPTION_ENABLED:-false}
+      AiDescription__Endpoint: ${AI_DESCRIPTION_ENDPOINT:-http://host.docker.internal:11434}
+      AiDescription__Model: ${AI_DESCRIPTION_MODEL:-gpt-5.6-luna}
+      AiDescription__Provider: ${AI_DESCRIPTION_PROVIDER:-OpenAI}
+      AiDescription__ApiKey: ${OPENAI_API_KEY:-}
+      AiDescription__BatchEnabled: ${AI_DESCRIPTION_BATCH_ENABLED:-true}
+      AiDescription__BatchIntervalMinutes: ${AI_DESCRIPTION_BATCH_INTERVAL_MINUTES:-10}
       Upload__ProgressReportIntervalMs: ${UPLOAD_PROGRESS_REPORT_INTERVAL_MS:-3000}
       Upload__StatusPollIntervalMs: ${UPLOAD_STATUS_POLL_INTERVAL_MS:-5000}
       Upload__VerificationPollIntervalMs: ${UPLOAD_VERIFICATION_POLL_INTERVAL_MS:-2000}
@@ -63,6 +82,8 @@ services:
       - "127.0.0.1:${PORTAL_HTTP_PORT:-8080}:8080"
     volumes:
       - portal-data:/data
+      - worker-bootstrap:/bootstrap
+      - ${WORKER_AGENT_DIRECTORY:-./artifacts/worker}:/agents:ro
     depends_on:
       azurite:
         condition: service_healthy
@@ -74,6 +95,42 @@ services:
       timeout: 5s
       retries: 10
       start_period: 30s
+
+  # Worker: holt Aufträge über die Portal-API. Kein Portalvolume, keine Storage-Schlüssel, keine offenen Ports.
+  transcoder:
+    build:
+      context: .
+      dockerfile: Dockerfile.transcoder
+    restart: unless-stopped
+    environment:
+      Worker__PortalUrl: http://portal:8080
+      Hls__TimeoutMinutes: ${HLS_TIMEOUT_MINUTES:-180}
+      WORKER_NAME: ${WORKER_NAME:-Docker-Worker}
+      WORKER_MAX_JOBS: ${WORKER_MAX_JOBS:-1}
+      WORKER_ENCODER: ${WORKER_ENCODER:-auto}
+      WORKER_HLS_MODE: ${WORKER_HLS_MODE:-single}
+      WORKER_UPLOAD_PARALLELISM: ${WORKER_UPLOAD_PARALLELISM:-4}
+      WORKER_CACHE_SIZE_GB: ${WORKER_CACHE_SIZE_GB:-20}
+      WORKER_MIN_FREE_DISK_GB: ${WORKER_MIN_FREE_DISK_GB:-5}
+      WORKER_HEARTBEAT_SECONDS: ${WORKER_HEARTBEAT_SECONDS:-15}
+      WORKER_POLL_INTERVAL_SECONDS: ${WORKER_POLL_INTERVAL_SECONDS:-10}
+    cpus: ${HLS_CPUS:-4}
+    mem_limit: ${HLS_MEMORY:-3g}
+    volumes:
+      - worker-identity:/identity
+      - worker-bootstrap:/bootstrap:ro
+      - worker-work:/work
+    healthcheck:
+      test: ["CMD-SHELL", "test -n \"$$(find /work/heartbeat -mmin -2 2>/dev/null)\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      portal:
+        condition: service_healthy
 
   azurite:
     image: mcr.microsoft.com/azure-storage/azurite:3.38.0
@@ -116,3 +173,6 @@ volumes:
   portal-data:
   azurite-data:
   mailpit-data:
+  worker-identity:
+  worker-bootstrap:
+  worker-work:

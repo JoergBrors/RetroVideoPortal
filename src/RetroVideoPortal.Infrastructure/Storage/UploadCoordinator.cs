@@ -1,11 +1,13 @@
 using RetroVideoPortal.Core;
+using RetroVideoPortal.Infrastructure.Workers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace RetroVideoPortal.Infrastructure.Storage;
 
 public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store, IConfiguration config,
-    ILogger<UploadCoordinator> logger, IOptions<UploadRuntimeSettings> runtimeOptions)
+    ILogger<UploadCoordinator> logger, IOptions<UploadRuntimeSettings> runtimeOptions,
+    TranscodeJobQueue? transcodeJobs = null, TranscodeSettingsService? transcodeSettings = null)
 {
     private readonly UploadRuntimeSettings _runtime = runtimeOptions.Value;
     private readonly long _ownerQuota = config.GetValue<long>("Uploads:MaxBytesPerUser", 10L * 1024 * 1024 * 1024);
@@ -19,8 +21,10 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
     public async Task<UploadStartResponse> StartAsync(string ownerId, UploadStartRequest request, CancellationToken ct)
     {
         var fileName = Path.GetFileName(request.FileName ?? "").Trim();
-        if (string.IsNullOrWhiteSpace(fileName) || !fileName.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Version 0.1 akzeptiert ausschließlich MP4-Dateien.");
+        if (string.IsNullOrWhiteSpace(fileName) || !(fileName.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) || MediaFormats.IsWmv(fileName)))
+            throw new InvalidDataException("Es sind nur MP4- und WMV-Dateien zulässig.");
+        if (MediaFormats.IsWmv(fileName) && !config.GetValue("Hls:Enabled", false))
+            throw new InvalidDataException("WMV braucht den Konverter; er ist in dieser Umgebung nicht aktiviert.");
         if (request.SizeBytes < 16)
             throw new InvalidDataException("Die Datei muss mindestens 16 Byte groß sein.");
         var title = (request.Title ?? "").Trim();
@@ -59,7 +63,7 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
             if (videoBytes + reserved + request.SizeBytes > _ownerQuota)
                 throw new InvalidDataException($"Das konfigurierte Speicherlimit für diesen Benutzer würde überschritten. Belegt: Videos {FormatQuota(videoBytes)}, nicht abgeschlossene Uploads {FormatQuota(reserved)}; ausgewählt {FormatQuota(request.SizeBytes)}; Kontingent {_ownerQuota / (1024d * 1024 * 1024):0.##} GiB. Unvollständige Uploads können Sie unten über „Upload-Cache leeren“ abbrechen und entfernen.");
             var id = Guid.NewGuid().ToString("N");
-            session = new UploadSessionRecord(id, ownerId, id + "/source.mp4", fileName, title,
+            session = new UploadSessionRecord(id, ownerId, id + "/source" + MediaFormats.Extension(fileName), fileName, title,
                 request.Description?.Trim() ?? "", request.SizeBytes, DateTimeOffset.UtcNow,
                 DateTimeOffset.UtcNow.AddHours(_sessionHours), UploadStatus.Uploading);
             await store.AddUploadSessionAsync(session, ct);
@@ -79,18 +83,29 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
 
     public async Task<UploadSasResponse> CreateUploadSasAsync(string ownerId, string uploadId, CancellationToken ct)
     {
-        var session = await store.GetUploadSessionAsync(ownerId, uploadId, ct)
-            ?? throw new KeyNotFoundException("Die Upload-Sitzung wurde nicht gefunden.");
-        if (session.ExpiresUtc <= DateTimeOffset.UtcNow || session.Status != UploadStatus.Uploading)
-            throw new InvalidOperationException("Für diese Upload-Sitzung kann keine Upload-SAS ausgestellt werden.");
-        var now = DateTimeOffset.UtcNow;
-        var expires = DateTimeOffset.MinValue;
-        var sas = await blobs.CreateWriteSasAsync(session.TempBlobName, now, session.CreatedUtc, value => expires = value, ct);
-        var uploaded = await blobs.ListUncommittedBlockIdsAsync(session.TempBlobName, ct);
-        if (!await store.UpdateUploadSessionAsync(session, session with { SasExpiresUtc = expires }, ct))
-            throw new InvalidOperationException("Die Upload-Sitzung wurde parallel geändert. Bitte SAS erneut anfordern.");
-        logger.LogInformation("Upload.SasIssued UploadId {UploadId} ExpiresUtc {ExpiresUtc}", session.Id, expires);
-        return new UploadSasResponse(sas.ToString(), expires, uploaded);
+        // Progress reports update the same session row while blocks are transferred.
+        // Persist the SAS expiry with a short optimistic retry so a concurrent progress
+        // report cannot make an SAS renewal fail and abort the running upload.
+        for (var attempt = 0; ; attempt++)
+        {
+            var session = await store.GetUploadSessionAsync(ownerId, uploadId, ct)
+                ?? throw new KeyNotFoundException("Die Upload-Sitzung wurde nicht gefunden.");
+            if (session.ExpiresUtc <= DateTimeOffset.UtcNow || session.Status != UploadStatus.Uploading)
+                throw new InvalidOperationException("Für diese Upload-Sitzung kann keine Upload-SAS ausgestellt werden.");
+            var now = DateTimeOffset.UtcNow;
+            var expires = DateTimeOffset.MinValue;
+            var sas = await blobs.CreateWriteSasAsync(session.TempBlobName, now, session.CreatedUtc, value => expires = value, ct);
+            // Never shorten the recorded expiry of an SAS that was already handed out.
+            var recordedExpiry = session.SasExpiresUtc is { } previous && previous > expires ? previous : expires;
+            if (!await store.UpdateUploadSessionAsync(session, session with { SasExpiresUtc = recordedExpiry }, ct))
+            {
+                if (attempt < 4) continue;
+                throw new InvalidOperationException("Die Upload-Sitzung wurde parallel geändert. Bitte SAS erneut anfordern.");
+            }
+            var uploaded = await blobs.ListUncommittedBlockIdsAsync(session.TempBlobName, ct);
+            logger.LogInformation("Upload.SasIssued UploadId {UploadId} ExpiresUtc {ExpiresUtc}", session.Id, expires);
+            return new UploadSasResponse(sas.ToString(), expires, uploaded);
+        }
     }
 
     public async Task<VideoVersion> CompleteAsync(string ownerId, string uploadId, CancellationToken ct)
@@ -153,7 +168,7 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
             var videoId = session.Id;
             var legacyBlobName = session.TempBlobName.StartsWith(ownerId + "/", StringComparison.Ordinal)
                 ? ownerId + "/" + videoId + ".mp4"
-                : videoId + "/version-001.mp4";
+                : videoId + "/version-001" + MediaFormats.Extension(session.FileName);
             var finalBlobName = session.FinalizedBlobName.Length > 0 ? session.FinalizedBlobName : legacyBlobName;
             var verified = await blobs.ValidateAndPromoteAsync(uploadId, session.TempBlobName, finalBlobName, session.SizeBytes, async (sourceEtag, actualSize, token) =>
             {
@@ -195,6 +210,7 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
             }
             logger.LogInformation("Upload.Completed UploadId {UploadId} VerificationDurationMs {VerificationDurationMs}", uploadId, (DateTimeOffset.UtcNow - verificationStarted).TotalMilliseconds);
             logger.LogInformation("Upload.StatusPersisted UploadId {UploadId} Status {Status}", uploadId, UploadStatus.Completed);
+            await EnqueueTranscodeAsync(storedVideo, finalBlobName, verified.ETag);
             return storedVideo;
         }
         catch (UploadVerificationInProgressException)
@@ -208,6 +224,22 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
                 await store.UpdateUploadSessionAsync(latest, latest with { Status = UploadStatus.Failed, VerificationStartedUtc = null, FailureReasonCode = "FINALIZATION_FAILED" }, CancellationToken.None);
             logger.LogError("Upload.VerificationFailed UploadId {UploadId}", uploadId);
             throw;
+        }
+    }
+
+    /// <summary>Der Upload ist zu diesem Zeitpunkt abgeschlossen; ein Fehler beim Anlegen des Jobs darf ihn nicht kippen.</summary>
+    private async Task EnqueueTranscodeAsync(VideoVersion video, string blobName, string etag)
+    {
+        if (transcodeJobs is null || !config.GetValue("Workers:ApiEnabled", false)) return;
+        try
+        {
+            var (snapshot, version) = transcodeSettings?.Snapshot() ?? (System.Text.Json.JsonSerializer.Serialize(HlsProfile.Legacy), 0);
+            await transcodeJobs.EnqueueAsync(video.Id, video.OwnerId, blobName, etag, WorkerStorage.Identity(config),
+                CancellationToken.None, snapshot, configurationVersion: version);
+        }
+        catch (Exception exception)
+        {
+            logger.LogError("Transcode.EnqueueFailed VideoId {VideoId} Error {Error}", video.Id, exception.GetType().Name);
         }
     }
 
@@ -285,9 +317,18 @@ public sealed class UploadCoordinator(BlobVideoStorage blobs, IPortalStore store
         foreach (var session in sessions)
         {
             if (session.Status is UploadStatus.Verifying or UploadStatus.Finalizing or UploadStatus.Validating) continue;
-            if (!cancelIncomplete && session.SasExpiresUtc is { } sasExpiry && sasExpiry > now) continue;
             var terminal = session.Status is UploadStatus.Completed or UploadStatus.Finalized or UploadStatus.Cancelled or UploadStatus.Expired or UploadStatus.Failed;
-            if (!terminal && !cancelIncomplete && session.ExpiresUtc > now) continue;
+            if (!cancelIncomplete)
+            {
+                // Automatic housekeeping before a new upload only closes expired sessions.
+                // Staging blobs are deleted exclusively by UploadCleanupService after the
+                // last upload SAS plus retention. FAILED sessions stay resumable: deleting
+                // their staging blob here would break "Fortsetzen" for the finalization.
+                if (!terminal && session.ExpiresUtc <= now)
+                    await store.UpdateUploadSessionAsync(session, session with
+                        { Status = UploadStatus.Expired, FailureReasonCode = "SESSION_EXPIRED" }, ct);
+                continue;
+            }
             if (!terminal && !await store.UpdateUploadSessionAsync(session, session with
                 { Status = cancelIncomplete ? UploadStatus.Cancelled : UploadStatus.Expired,
                     FailureReasonCode = cancelIncomplete ? "USER_CLEARED_CACHE" : "SESSION_EXPIRED" }, ct)) continue;
