@@ -77,5 +77,5 @@ public sealed class SchedulingTests
     [InlineData("nicht-absolut", false)]
     [InlineData("", false)]
     public void TransferEndpointNeverPointsAtDockerInternalOrLoopbackHosts(string value, bool accepted) =>
-        Assert.Equal(accepted, TranscodePublisher.TransferEndpoint(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Workers:TransferEndpoint"] = value }).Build()) is not null);
+        Assert.Equal(accepted, TranscodePublisher.TransferEndpoint(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Workers:TransferEndpoint"] = value }).Build(), new TranscodeSettings()) is not null);
 }

@@ -6,7 +6,16 @@ public sealed record TranscodeSettings(
     string CustomPreset = "veryfast", int CustomSegmentSeconds = 6, IReadOnlyList<HlsRendition>? CustomRenditions = null,
     string Encoder = "auto", int JobTimeoutMinutes = 180, int UploadParallelism = 4,
     int CacheSizeGb = 20, int MinFreeDiskGb = 5, int RetentionHours = 24,
-    int HeartbeatSeconds = 15, int PollIntervalSeconds = 10, int Version = 0, SchedulingStrategy Strategy = SchedulingStrategy.Balanced);
+    int HeartbeatSeconds = 15, int PollIntervalSeconds = 10, int Version = 0, SchedulingStrategy Strategy = SchedulingStrategy.Balanced,
+    string TransferEndpoint = "");
+
+/// <summary>Storage-Adresse für externe Worker: absolut, http/https, nie Loopback und nie ein einzelnes Wort wie "azurite".</summary>
+public static class TransferAddress
+{
+    public static Uri? Parse(string? value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http" && !uri.IsLoopback && uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.AbsolutePath == "/"
+        && (System.Net.IPAddress.TryParse(uri.Host, out _) || uri.Host.Contains('.')) ? uri : null;
+}
 
 public static class TranscodeProfiles
 {
@@ -39,6 +48,8 @@ public static class TranscodeProfiles
         var errors = new List<string>();
         void Range(string name, int value, int min, int max) { if (value < min || value > max) errors.Add($"{name} muss zwischen {min} und {max} liegen."); }
         if (!Enum.IsDefined(s.Mode)) errors.Add("Unbekannte Betriebsart.");
+        if (s.TransferEndpoint is { Length: > 0 } endpoint && TransferAddress.Parse(endpoint) is null)
+            errors.Add("Die Storage-Adresse für externe Worker muss http(s)://Host:Port sein, ohne Pfad und nicht localhost.");
         if (!Enum.IsDefined(s.Strategy)) errors.Add("Unbekannte Strategie.");
         if (!Names.Contains(s.Profile)) errors.Add("Unbekanntes Profil.");
         if (!Presets.Contains(s.CustomPreset)) errors.Add("Unbekannte Geschwindigkeitsstufe (Preset).");

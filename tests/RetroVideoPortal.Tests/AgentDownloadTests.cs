@@ -37,3 +37,31 @@ public sealed class AgentDownloadTests
         Assert.NotEqual(first, agents.Find("linux-x64")!.Sha256);
     }
 }
+
+public sealed class WorkerAdminTests
+{
+    [Fact]
+    public async Task OnlyRevokedExternalWorkersCanBeDeleted()
+    {
+        var registry = new WorkerRegistry(new MemoryDocumentStore<RetroVideoPortal.Core.WorkerRecord>(), TimeProvider.System);
+        var external = await registry.CreateAsync("x", TimeSpan.FromMinutes(5));
+        var local = await registry.CreateAsync("l", TimeSpan.FromMinutes(5), isLocal: true);
+        Assert.False(await registry.DeleteRevokedAsync(external.WorkerId));
+        await registry.RevokeAsync(external.WorkerId);
+        await registry.RevokeAsync(local.WorkerId);
+        Assert.False(await registry.DeleteRevokedAsync(local.WorkerId));
+        Assert.True(await registry.DeleteRevokedAsync(external.WorkerId));
+        Assert.Single(await registry.ListAsync());
+    }
+
+    [Theory]
+    [InlineData("http://192.168.0.1:11000", true)]
+    [InlineData("https://blob.example.org", true)]
+    [InlineData("http://localhost:11000", false)]
+    [InlineData("http://azurite:10000", false)]
+    [InlineData("http://user:pw@blob.example.org", false)]
+    [InlineData("https://blob.example.org/?sig=1", false)]
+    [InlineData("ftp://blob.example.org", false)]
+    public void TransferAddressAcceptsOnlyReachableHosts(string value, bool valid) =>
+        Assert.Equal(valid, RetroVideoPortal.Core.TransferAddress.Parse(value) is not null);
+}

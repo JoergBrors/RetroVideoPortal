@@ -23,7 +23,7 @@ public sealed class TranscodePublisher(TranscodeJobQueue queue, BlobVideoStorage
         // Der lokale Emulator ist von außen nur über einen eigens eingetragenen Übertragungsendpunkt erreichbar;
         // docker-interne und Loopback-Adressen gehen nie an externe Worker.
         Uri? transfer = null;
-        if (!azure && !worker.IsLocal && (transfer = TransferEndpoint(configuration)) is null) return null;
+        if (!azure && !worker.IsLocal && (transfer = TransferEndpoint(configuration, settings.Current)) is null) return null;
         if (!await blobs.GetVideoClient(job.SourceBlob).ExistsAsync(ct))
         {
             await queue.FailAsync(jobId, worker.WorkerId, token, "SourceMissing", retry: false, ct);
@@ -37,13 +37,9 @@ public sealed class TranscodePublisher(TranscodeJobQueue queue, BlobVideoStorage
         return new(source, output, expires);
     }
 
-    /// <summary>Nur ein absoluter Endpunkt mit echtem Hostnamen oder externer IP; nie localhost, Loopback oder ein einzelnes Wort wie "azurite".</summary>
-    public static Uri? TransferEndpoint(IConfiguration configuration)
-    {
-        if (!Uri.TryCreate(configuration["Workers:TransferEndpoint"], UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http") || uri.IsLoopback) return null;
-        if (!System.Net.IPAddress.TryParse(uri.Host, out _) && !uri.Host.Contains('.')) return null;
-        return uri;
-    }
+    /// <summary>Die Einstellung aus der Oberfläche hat Vorrang vor der Umgebung (Workers:TransferEndpoint).</summary>
+    public static Uri? TransferEndpoint(IConfiguration configuration, TranscodeSettings settings) =>
+        TransferAddress.Parse(settings.TransferEndpoint is { Length: > 0 } custom ? custom : configuration["Workers:TransferEndpoint"]);
 
     public async Task WriteStatusAsync(TranscodeJob job, CancellationToken ct)
     {

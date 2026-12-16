@@ -65,7 +65,10 @@ public sealed class TranscodingModel(TranscodeSettingsService settings, WorkerRe
         return RedirectToPage(new { section });
     }
 
-    public Task<IActionResult> OnPostGeneralAsync(WorkerMode mode, SchedulingStrategy strategy, bool paused) => SaveAsync("general", s => s with { Mode = mode, Strategy = strategy, Paused = paused });
+    public Task<IActionResult> OnPostGeneralAsync(WorkerMode mode, SchedulingStrategy strategy, bool paused, string? transferEndpoint) =>
+        SaveAsync("general", s => s with { Mode = mode, Strategy = strategy, Paused = paused, TransferEndpoint = transferEndpoint?.Trim() ?? "" });
+
+    public string EnvironmentTransferEndpoint => configuration["Workers:TransferEndpoint"] ?? "";
     public Task<IActionResult> OnPostProfileAsync(string profile, string preset, int segmentSeconds) =>
         SaveAsync("profiles", s => s with { Profile = profile, CustomPreset = preset, CustomSegmentSeconds = segmentSeconds });
     public Task<IActionResult> OnPostHardwareAsync(string encoder) => SaveAsync("hardware", s => s with { Encoder = encoder });
@@ -106,6 +109,7 @@ public sealed class TranscodingModel(TranscodeSettingsService settings, WorkerRe
 
     public Task<IActionResult> OnPostWorkerEnabledAsync(string id, bool enabled) => WorkerAsync(registry.SetEnabledAsync(id, enabled), enabled ? "Worker aktiviert." : "Worker deaktiviert.");
     public Task<IActionResult> OnPostWorkerDrainAsync(string id, bool draining) => WorkerAsync(registry.SetDrainingAsync(id, draining), draining ? "Worker übernimmt keine neuen Aufträge mehr." : "Worker übernimmt wieder Aufträge.");
+    public Task<IActionResult> OnPostWorkerDeleteAsync(string id) => WorkerAsync(registry.DeleteRevokedAsync(id), "Widerrufener Worker gelöscht.");
     public Task<IActionResult> OnPostWorkerRevokeAsync(string id) => WorkerAsync(registry.RevokeAsync(id), "Worker widerrufen. Sein Schlüssel ist ab sofort ungültig.");
 
     private async Task<IActionResult> JobAsync(string id, Func<string, Task<TranscodeJob?>> action, string done)

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unveröffentlicht — Worker löschen, Storage-Adresse in der Oberfläche
+
+- Widerrufene externe Worker lassen sich endgültig löschen. Der Docker-Worker nicht: er würde sich neu registrieren und den Widerruf aufheben.
+- Die Storage-Adresse für externe Worker ist unter „Allgemein“ einstellbar (Vorrang vor `WORKERS_TRANSFER_ENDPOINT`, wirkt ohne Neustart; nie localhost, ohne Pfad/Zugangsdaten). Die Port-Bindung von Azurite bleibt Sache von Docker Compose.
+- Geprüft mit synthetischen Tests; die Seite nicht im Browser.
+
 ## Unveröffentlicht — ffmpeg-Download im Agent
 
 - `rvp-worker tools install` lädt ffmpeg/ffprobe (BtbN-Build) mit SHA-256-Prüfung in das Worker-Verzeichnis; der Worker findet sie dort automatisch. Windows x64 und Linux x64/ARM64; kein Eingriff in das System.

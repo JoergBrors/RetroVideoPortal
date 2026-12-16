@@ -40,6 +40,10 @@ Das Portal liest sie nur lesend aus `Workers:AgentDirectory` (im Compose-Stack `
 Nach dem Anlegen eines Workers zeigt die Seite den fertigen `register`-Befehl mit Portal-Adresse, Worker-ID und einmaligem Code.
 Der Agent selbst enthält keine Geheimnisse; erst der Code verbindet ihn.
 
+### Verwaltung
+
+Widerrufene externe Worker können in der Liste gelöscht werden. Die Storage-Adresse für externe Worker lässt sich unter *Allgemein* setzen und hat Vorrang vor `WORKERS_TRANSFER_ENDPOINT`.
+
 ### Betriebswerte im Portal
 
 Jeder Heartbeat enthält gemessene Werte: CPU-Auslastung des Systems (Linux, Windows), RAM gesamt/frei (Linux, Windows), freier Plattenplatz, Cachegröße, laufende Aufträge, Laufzeit. Was auf einem System nicht messbar ist

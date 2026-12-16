@@ -84,6 +84,17 @@ public sealed class WorkerRegistry(IDocumentStore<WorkerRecord> store, TimeProvi
     public Task<bool> RevokeAsync(string workerId, CancellationToken ct = default) =>
         ChangeAsync(workerId, x => x with { Revoked = true, SecretHash = "", RegistrationCodeHash = "" }, ct);
 
+    /// <summary>
+    /// Entfernt einen widerrufenen externen Worker endgültig. Der mitgelieferte Docker-Worker bleibt: nach dem Löschen würde er sich
+    /// selbst neu registrieren und den Widerruf damit aufheben.
+    /// </summary>
+    public async Task<bool> DeleteRevokedAsync(string workerId, CancellationToken ct = default)
+    {
+        if (!IsId(workerId) || (await store.GetAsync(workerId, ct))?.Value is not { Revoked: true, IsLocal: false }) return false;
+        await store.DeleteAsync(workerId, ct);
+        return true;
+    }
+
     public Task<bool> SetBenchmarkAsync(string workerId, double score, CancellationToken ct = default) =>
         ChangeAsync(workerId, x => x with { BenchmarkScore = double.IsFinite(score) ? Math.Clamp(score, 0, 1000) : 0 }, ct);
 

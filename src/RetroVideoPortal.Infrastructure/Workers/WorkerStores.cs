@@ -15,6 +15,7 @@ public interface IDocumentStore<T> where T : class
     Task<IReadOnlyList<Versioned<T>>> ListAsync(CancellationToken ct = default);
     /// <returns>false, wenn der Eintrag inzwischen geändert wurde.</returns>
     Task<bool> TryUpdateAsync(string id, T value, string etag, CancellationToken ct = default);
+    Task DeleteAsync(string id, CancellationToken ct = default);
 }
 
 public sealed class TableDocumentStore<T>(TableServiceClient service, string tableName) : IDocumentStore<T> where T : class
@@ -64,6 +65,12 @@ public sealed class TableDocumentStore<T>(TableServiceClient service, string tab
         }
         catch (RequestFailedException e) when (e.Status is 404 or 409 or 412) { return false; }
     }
+
+    public async Task DeleteAsync(string id, CancellationToken ct = default)
+    {
+        await EnsureAsync(ct);
+        await _table.DeleteEntityAsync(Partition, id, ETag.All, ct);
+    }
 }
 
 /// <summary>Für Tests.</summary>
@@ -76,4 +83,5 @@ public sealed class MemoryDocumentStore<T> : IDocumentStore<T> where T : class
     public Task<IReadOnlyList<Versioned<T>>> ListAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<Versioned<T>>>(_items.Values.ToArray());
     public Task<bool> TryUpdateAsync(string id, T value, string etag, CancellationToken ct = default) =>
         Task.FromResult(_items.TryGetValue(id, out var current) && current.ETag == etag && _items.TryUpdate(id, new(value, Guid.NewGuid().ToString("N")), current));
+    public Task DeleteAsync(string id, CancellationToken ct = default) { _items.TryRemove(id, out _); return Task.CompletedTask; }
 }

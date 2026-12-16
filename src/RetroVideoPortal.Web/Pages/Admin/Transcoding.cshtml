@@ -42,6 +42,10 @@
                 </label>
                 <label class="field-row"><span><input type="checkbox" name="paused" value="true" checked="@Model.Settings.Paused" /> Warteschlange anhalten (keine neuen Aufträge vergeben)</span></label>
                 <p class="muted">Gilt ohne Neustart. Laufende Aufträge werden nicht abgebrochen und laufen mit ihrem bisherigen Worker zu Ende.</p>
+                <label>Storage-Adresse für externe Worker (statt <code>WORKERS_TRANSFER_ENDPOINT</code>)
+                    <input name="transferEndpoint" maxlength="200" value="@Model.Settings.TransferEndpoint" placeholder="@(Model.EnvironmentTransferEndpoint.Length > 0 ? Model.EnvironmentTransferEndpoint : "z. B. http://192.168.0.1:11000")" />
+                </label>
+                <p class="muted">Nur bei lokalem Storage nötig. Leer: Wert aus der Umgebung@(Model.EnvironmentTransferEndpoint.Length > 0 ? $" ({Model.EnvironmentTransferEndpoint})" : " (nicht gesetzt)"). Wirkt ohne Neustart. Ob der Blob-Dienst dort auch lauscht, legt die Port-Bindung in Docker Compose fest; das lässt sich hier nicht ändern.</p>
                 <div class="actions"><button type="submit" class="primary">Speichern</button></div>
             </form>
         </section>
@@ -142,6 +146,10 @@
                                 <form method="post" asp-page-handler="WorkerEnabled" class="inline"><input type="hidden" name="id" value="@w.WorkerId" /><input type="hidden" name="enabled" value="@(w.Enabled ? "false" : "true")" /><button type="submit">@(w.Enabled ? "Deaktivieren" : "Aktivieren")</button></form>
                                 <form method="post" asp-page-handler="WorkerDrain" class="inline"><input type="hidden" name="id" value="@w.WorkerId" /><input type="hidden" name="draining" value="@(w.Draining ? "false" : "true")" /><button type="submit">@(w.Draining ? "Wieder aufnehmen" : "Auslaufen lassen")</button></form>
                                 <form method="post" asp-page-handler="WorkerRevoke" class="inline" onsubmit="return confirm('Worker widerrufen? Er muss danach neu registriert werden.')"><input type="hidden" name="id" value="@w.WorkerId" /><button type="submit" class="danger">Widerrufen</button></form>
+                            }
+                            else if (!w.IsLocal)
+                            {
+                                <form method="post" asp-page-handler="WorkerDelete" class="inline" onsubmit="return confirm('Widerrufenen Worker endgültig löschen?')"><input type="hidden" name="id" value="@w.WorkerId" /><button type="submit" class="danger">Löschen</button></form>
                             }
                         </td>
                     </tr>
