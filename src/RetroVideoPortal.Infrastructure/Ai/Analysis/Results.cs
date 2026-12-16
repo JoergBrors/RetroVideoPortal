@@ -7,7 +7,7 @@ namespace RetroVideoPortal.Infrastructure.Ai.Analysis;
 
 public static class AiPrompts
 {
-    public const string Version = "1.0";
+    public const string Version = "1.1";
     public const string SchemaVersion = "1.0";
 
     private const string Rules =
@@ -20,7 +20,8 @@ public static class AiPrompts
         $"Antworte auf {(language.StartsWith("en", StringComparison.OrdinalIgnoreCase) ? "Englisch" : "Deutsch")} mit genau einem JSON-Objekt mit den Feldern: " +
         "suggestedTitle, shortDescription, longDescription, socialDescription (Strings); keywords, categories, genres, visibleObjects, " +
         "visibleLocations, visibleText, contentHints, analysisLimitations (String-Arrays); scenes (Array aus {startSeconds, endSeconds, " +
-        "description, evidenceFrameIds}); suggestedThumbnailTimestamp (Zahl oder null).";
+        "description, evidenceFrameIds}); suggestedThumbnailTimestamp (Zahl oder null). " +
+        "Fasse dich knapp: höchstens 12 Szenen (ähnliche zusammenfassen), je Liste höchstens 15 Einträge.";
 
     public static string Full(string language) => Rules + Format(language);
     public static string Group(string language) => Rules + "Dies ist ein Ausschnitt des Videos. " + Format(language);

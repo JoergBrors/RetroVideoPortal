@@ -538,7 +538,9 @@ public sealed partial class AiAnalysisService(
             job.ProviderId == "apple" ? "Apple Vision + lokales Textmodell (keine direkte Bildanalyse)" : $"{provider.Target.ExecutionMode} multimodal",
             job.FrameCount, job.VideoDurationSeconds, job.Profile.ToString(), AiPrompts.Version, Now, input, output, cost, provider.Target.IsLocal);
         var result = ResultValidator.Parse(usable[0].Text, job.VideoVersionId, job.Language, job.VideoDurationSeconds, frameIds, metadata);
-        if (result is null) { await FinishAsync(job, AiJobState.ReviewRequired, "Die Antwort war kein gültiges Ergebnis und wurde verworfen.", cost, ct); return; }
+        if (result is null) { await FinishAsync(job, AiJobState.ReviewRequired, usable[0].OutputTokens >= settings.Current.MaxOutputTokens * 0.95
+            ? $"Die Antwort wurde am Limit von {settings.Current.MaxOutputTokens} Ausgabe-Tokens abgeschnitten und verworfen. Wert in den Einstellungen erhöhen und erneut analysieren."
+            : "Die Antwort war kein gültiges Ergebnis und wurde verworfen.", cost, ct); return; }
         if (manifest is not null) result = result with { AnalysisLimitations = [.. result.AnalysisLimitations, .. manifest.Limitations] };
         if (mine.Length < job.Requests && job.Stage == 0) result = result with { AnalysisLimitations = [.. result.AnalysisLimitations, "Nicht alle Teilanfragen wurden beantwortet."] };
         await files.WriteAsync($"results/{job.JobId}.json", JsonSerializer.Serialize(result, JsonSerializerOptions.Web), ct);

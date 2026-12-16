@@ -32,7 +32,7 @@ public sealed record AiAnalysisSettings
     public int PollSeconds { get; init; } = 60;
     public int MaxRetries { get; init; } = 3;
     public int MaxJobAgeHours { get; init; } = 48;
-    public int MaxOutputTokens { get; init; } = 1500;
+    public int MaxOutputTokens { get; init; } = 4000;
 
     public AiAnalysisSettings Validated()
     {
