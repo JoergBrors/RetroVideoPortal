@@ -64,6 +64,21 @@ Im Container zeigt Linux die Werte des Docker-Hosts (CPU/RAM), nicht die Contain
 Die Prüfsumme schützt vor beschädigten Downloads, nicht vor einem kompromittierten Anbieter. Für macOS und Windows ARM64 gibt es keinen automatischen Download:
 ffmpeg selbst bereitstellen und mit `register --ffmpeg/--ffprobe` oder `FFMPEG_PATH`/`FFPROBE_PATH` angeben. Reihenfolge der Suche: Umgebungsvariable, Konfiguration, `tools`-Ordner, Suchpfad.
 
+### Tray, Menüleiste und Benachrichtigungen
+
+`rvp-worker-tray` läuft als normaler Benutzerprozess und führt den Worker selbst aus (Windows: Infobereich, macOS: Menüleiste, Linux mit Oberfläche: Statusleiste mit StatusNotifier-Unterstützung).
+Das Kontextmenü zeigt Zustand, laufende Aufträge (Phase, Prozent, Geschwindigkeit, geschätzte Restzeit), Zähler und Encoder und bietet Anhalten/Fortsetzen, Portal öffnen, Ordner öffnen, Beenden.
+Symbolfarbe: grün bereit, blau arbeitet, gelb angehalten, rot Problem. Registriert wird weiterhin mit `rvp-worker register`. Läuft schon ein Dienst, zeigt das Tray nur dessen Status.
+Ohne Oberfläche arbeitet es wie `rvp-worker run --notify`. Autostart: `windows/worker.ps1 install -Tray -Binary <…tray.exe>`, `macos/worker.sh install-tray <Datei>`, `linux/worker.sh install-tray <Datei>`.
+Benachrichtigungen (fertig, fehlgeschlagen, Verbindung): Linux über `notify-send`, macOS über `osascript`; unter Windows zeigt nur das Tray-Symbol den Zustand, es gibt keine Popups.
+`rvp-worker status` zeigt denselben Zustand auf der Kommandozeile.
+
+### Befehle aus dem Portal
+
+Adminseite → Worker → „Befehle und Ausgabe“: doctor, Status, Benchmark, Encoder neu erkennen, Cache leeren, Anhalten, Fortsetzen. Es gibt keine freie Eingabe und keine Shell:
+übertragen werden nur ein Name aus dieser festen Liste und begrenzte Zahlen; der Worker ruft dafür eigene Funktionen auf. Die Ausgabe ist auf 16 000 Zeichen begrenzt und von Steuerzeichen bereinigt.
+Sie enthält bei doctor lokale Pfade (nur für Administratoren sichtbar). Abschalten auf dem Worker: `WORKER_REMOTE_COMMANDS=off`.
+
 ### Befehle
 
 `register`, `run`, `doctor`, `tools install`, `benchmark [--jobs 1,2,4] [--seconds 20] [--report]`, `status`, `version`, `unregister`.

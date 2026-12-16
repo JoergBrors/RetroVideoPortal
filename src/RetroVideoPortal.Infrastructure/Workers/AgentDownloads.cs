@@ -20,14 +20,19 @@ public sealed class AgentDownloads(string directory)
 
     public string Directory => directory;
 
-    public IReadOnlyList<AgentPackage> List() => Known.Select(k => Find(k.Rid)).OfType<AgentPackage>().ToList();
+    private const string TraySuffix = "-tray";
+
+    public IReadOnlyList<AgentPackage> List() => Known.SelectMany(k => new[] { Find(k.Rid), Find(k.Rid + TraySuffix) }).OfType<AgentPackage>().ToList();
 
     public AgentPackage? Find(string rid)
     {
-        var known = Known.FirstOrDefault(k => k.Rid == rid);
+        var tray = rid.EndsWith(TraySuffix, StringComparison.Ordinal);
+        var platform = tray ? rid[..^TraySuffix.Length] : rid;
+        var known = Known.FirstOrDefault(k => k.Rid == platform);
         if (known.Rid is null || !System.IO.Directory.Exists(directory)) return null;
-        var name = rid.StartsWith("win", StringComparison.Ordinal) ? "rvp-worker.exe" : "rvp-worker";
-        var path = System.IO.Path.Combine(directory, rid, name);
+        var windows = platform.StartsWith("win", StringComparison.Ordinal);
+        var program = tray ? "rvp-worker-tray" : "rvp-worker";
+        var path = System.IO.Path.Combine(directory, platform, windows ? program + ".exe" : program);
         var info = new FileInfo(path);
         if (!info.Exists) return null;
         string hash;
@@ -41,6 +46,7 @@ public sealed class AgentDownloads(string directory)
             }
             hash = cached.Hash;
         }
-        return new(rid, known.Platform, rid.StartsWith("win", StringComparison.Ordinal) ? $"rvp-worker-{rid}.exe" : $"rvp-worker-{rid}", info.Length, hash, path);
+        var download = $"{program}-{platform}" + (windows ? ".exe" : "");
+        return new(rid, tray ? $"{known.Platform} – Tray/Menüleiste" : known.Platform, download, info.Length, hash, path);
     }
 }

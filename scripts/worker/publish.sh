@@ -7,5 +7,7 @@ rids=("$@"); [ ${#rids[@]} -gt 0 ] || rids=(linux-x64 linux-arm64 osx-arm64 osx-
 for rid in "${rids[@]}"; do
   dotnet publish "$root/src/RetroVideoPortal.Transcoder" -c Release -r "$rid" --self-contained true \
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o "$root/artifacts/worker/$rid" -m:1 -nodeReuse:false
+  dotnet publish "$root/src/RetroVideoPortal.Tray" -c Release -r "$rid" --self-contained true \
+    -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o "$root/artifacts/worker/$rid" -m:1 -nodeReuse:false
   ls -l "$root/artifacts/worker/$rid"/rvp-worker* | awk -v r="$rid" '{print r": "$NF" ("$5" Bytes)"}'
 done

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unveröffentlicht — Tray-Programm, Fernbefehle, mehr Status, QSV
+
+- Neu `rvp-worker-tray` (Avalonia): Infobereich/Menüleiste/Statusleiste mit Status im Kontextmenü; Autostart-Optionen in den Skripten; Benachrichtigungen unter Linux und macOS.
+- Adminseite: feste Befehle an Worker mit ausklappbarer Ausgabe, ohne freie Eingabe und ohne Shell.
+- Mehr Statusangaben: Prozent, Quellauflösung und -länge, Geschwindigkeit, hochgeladene Segmente; `rvp-worker status` zeigt laufende Aufträge.
+- Fehler behoben: Die QSV-Probe scheiterte unter Windows an einem unnötigen `hwupload`; `h264_qsv` wird jetzt erkannt (auf einem Intel Iris Xe geprüft).
+- Nicht geprüft: Tray-Menü visuell, macOS und Linux, Autostart-Skripte, Befehle gegen einen laufenden Stack, eine QSV-Konvertierung im Auftrag, QSV unter Linux.
+
 ## Unveröffentlicht — Worker löschen, Storage-Adresse in der Oberfläche
 
 - Widerrufene externe Worker lassen sich endgültig löschen. Der Docker-Worker nicht: er würde sich neu registrieren und den Widerruf aufheben.

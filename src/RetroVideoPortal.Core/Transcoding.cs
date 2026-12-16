@@ -87,7 +87,7 @@ public static class TranscodeJobTransitions
 public sealed record WorkerRecord(
     string WorkerId, string Name, DateTimeOffset CreatedUtc, string RegistrationCodeHash = "", DateTimeOffset? RegistrationExpiresUtc = null,
     string SecretHash = "", bool Enabled = true, bool Draining = false, bool Revoked = false,
-    string Platform = "", string Version = "", string Encoders = "", DateTimeOffset? LastHeartbeatUtc = null, bool IsLocal = false, double BenchmarkScore = 0, WorkerMetrics? Metrics = null);
+    string Platform = "", string Version = "", string Encoders = "", DateTimeOffset? LastHeartbeatUtc = null, bool IsLocal = false, double BenchmarkScore = 0, WorkerMetrics? Metrics = null, WorkerCommand? Command = null);
 
 /// <summary>Vom Worker gemessene Betriebswerte; null heißt „auf dieser Plattform nicht messbar“, nie „0“.</summary>
 public sealed record WorkerMetrics(int Cores, double? CpuPercent, long? MemoryTotalMb, long? MemoryAvailableMb, long? DiskFreeGb, int ActiveJobs, int MaxJobs, long UptimeSeconds, double? CacheMb, DateTimeOffset? SampledUtc = null, string? Problem = null)

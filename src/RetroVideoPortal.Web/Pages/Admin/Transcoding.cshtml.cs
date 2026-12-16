@@ -110,6 +110,8 @@ public sealed class TranscodingModel(TranscodeSettingsService settings, WorkerRe
     public Task<IActionResult> OnPostWorkerEnabledAsync(string id, bool enabled) => WorkerAsync(registry.SetEnabledAsync(id, enabled), enabled ? "Worker aktiviert." : "Worker deaktiviert.");
     public Task<IActionResult> OnPostWorkerDrainAsync(string id, bool draining) => WorkerAsync(registry.SetDrainingAsync(id, draining), draining ? "Worker übernimmt keine neuen Aufträge mehr." : "Worker übernimmt wieder Aufträge.");
     public Task<IActionResult> OnPostWorkerDeleteAsync(string id) => WorkerAsync(registry.DeleteRevokedAsync(id), "Widerrufener Worker gelöscht.");
+    public Task<IActionResult> OnPostCommandAsync(string id, WorkerCommandKind kind, int maxJobs, int seconds) =>
+        WorkerAsync(registry.QueueCommandAsync(id, kind, maxJobs, seconds), "Befehl eingereiht; der Worker holt ihn mit dem nächsten Heartbeat ab.");
     public Task<IActionResult> OnPostWorkerRevokeAsync(string id) => WorkerAsync(registry.RevokeAsync(id), "Worker widerrufen. Sein Schlüssel ist ab sofort ungültig.");
 
     private async Task<IActionResult> JobAsync(string id, Func<string, Task<TranscodeJob?>> action, string done)

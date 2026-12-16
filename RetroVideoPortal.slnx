@@ -3,5 +3,6 @@
   <Project Path="src/RetroVideoPortal.Infrastructure/RetroVideoPortal.Infrastructure.csproj" />
   <Project Path="src/RetroVideoPortal.Web/RetroVideoPortal.Web.csproj" />
   <Project Path="src/RetroVideoPortal.Transcoder/RetroVideoPortal.Transcoder.csproj" />
+  <Project Path="src/RetroVideoPortal.Tray/RetroVideoPortal.Tray.csproj" />
   <Project Path="tests/RetroVideoPortal.Tests/RetroVideoPortal.Tests.csproj" />
 </Solution>

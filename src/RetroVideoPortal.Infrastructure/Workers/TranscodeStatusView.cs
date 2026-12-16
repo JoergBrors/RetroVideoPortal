@@ -10,7 +10,7 @@ public sealed record TranscodeStatusInfo(string Status, string Worker, string De
     {
         get
         {
-            var parts = new List<string> { Label(Status) };
+            var parts = new List<string> { Percent is { } p ? $"{Label(Status)} {p} %" : Label(Status) };
             if (Worker.Length > 0) parts.Add(Worker);
             if (Detail.Length > 0) parts.Add(Detail);
             if (Runtime is { } runtime) parts.Add($"Laufzeit {Format(runtime)}");

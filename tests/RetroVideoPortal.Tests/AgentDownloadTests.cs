@@ -19,6 +19,9 @@ public sealed class AgentDownloadTests
         Assert.Equal("win-x64", package.Rid);
         Assert.Equal("rvp-worker-win-x64.exe", package.FileName);
         Assert.Equal(Convert.ToHexString(SHA256.HashData([1, 2, 3])).ToLowerInvariant(), package.Sha256);
+        File.WriteAllBytes(Path.Combine(root, "win-x64", "rvp-worker-tray.exe"), [4]);
+        Assert.Equal("rvp-worker-tray-win-x64.exe", agents.Find("win-x64-tray")!.FileName);
+        Assert.Equal(2, agents.List().Count);
         Assert.Null(agents.Find("evil"));
         Assert.Null(agents.Find("../win-x64"));
         Assert.Null(new AgentDownloads(Path.Combine(root, "missing")).Find("win-x64"));

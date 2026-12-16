@@ -12,6 +12,8 @@ foreach ($rid in $Rids) {
     dotnet publish (Join-Path $root 'src/RetroVideoPortal.Transcoder') -c Release -r $rid --self-contained true `
         -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o $out -m:1 -nodeReuse:false
     if ($LASTEXITCODE -ne 0) { throw "Veröffentlichung für $rid fehlgeschlagen." }
-    $file = Get-ChildItem $out -Filter 'rvp-worker*' | Select-Object -First 1
-    "{0}: {1} ({2:N1} MB)" -f $rid, $file.Name, ($file.Length / 1MB)
+    dotnet publish (Join-Path $root 'src/RetroVideoPortal.Tray') -c Release -r $rid --self-contained true `
+        -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o $out -m:1 -nodeReuse:false
+    if ($LASTEXITCODE -ne 0) { throw "Veröffentlichung des Tray-Programms für $rid fehlgeschlagen." }
+    foreach ($file in Get-ChildItem $out -Filter 'rvp-worker*') { "{0}: {1} ({2:N1} MB)" -f $rid, $file.Name, ($file.Length / 1MB) }
 }

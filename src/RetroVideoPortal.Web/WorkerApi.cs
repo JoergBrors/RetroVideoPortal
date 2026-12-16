@@ -6,6 +6,7 @@ namespace RetroVideoPortal.Web;
 public sealed record JobClaimRequest(string[]? JobTypes);
 public sealed record BenchmarkRequest(double Score);
 public sealed record WorkerRegisterRequest(string WorkerId, string Code);
+public sealed record CommandOutputRequest(string? Output, bool Done);
 public sealed record WorkerHeartbeatRequest(string? Platform, string? Version, string? Encoders, string? Name = null, WorkerMetrics? Metrics = null);
 public sealed record JobReportRequest(long FencingToken, string? Stage, int Progress, string? Phase = null, string? Detail = null);
 public sealed record JobFailRequest(long FencingToken, string? Error, bool Retry);
@@ -30,7 +31,8 @@ public static class WorkerApi
         {
             if (await Authenticate(http, registry, ct) is not { } worker) return Results.Unauthorized();
             await registry.HeartbeatAsync(worker.WorkerId, request.Platform ?? "", request.Version ?? "", request.Encoders ?? "", ct, request.Name, request.Metrics);
-            return Results.Ok(new { worker.Draining });
+            var command = await registry.TakeCommandAsync(worker.WorkerId, ct);
+            return Results.Ok(new { worker.Draining, Command = command is null ? null : new { command.Id, Kind = command.Kind.ToString(), command.MaxJobs, command.Seconds } });
         });
 
         api.MapPost("/capabilities", async (WorkerHeartbeatRequest request, HttpContext http, WorkerRegistry registry, CancellationToken ct) =>
@@ -39,6 +41,10 @@ public static class WorkerApi
             await registry.HeartbeatAsync(worker.WorkerId, request.Platform ?? "", request.Version ?? "", request.Encoders ?? "", ct, request.Name, request.Metrics);
             return Results.Ok();
         });
+
+        api.MapPost("/commands/{id}/output", async (string id, CommandOutputRequest request, HttpContext http, WorkerRegistry registry, CancellationToken ct) =>
+            await Authenticate(http, registry, ct) is not { } worker ? Results.Unauthorized()
+            : await registry.ReportCommandAsync(worker.WorkerId, id, request.Output, request.Done, ct) ? Results.Ok() : Results.Conflict());
 
         api.MapPost("/benchmark", async (BenchmarkRequest request, HttpContext http, WorkerRegistry registry, CancellationToken ct) =>
             await Authenticate(http, registry, ct) is not { } worker ? Results.Unauthorized()

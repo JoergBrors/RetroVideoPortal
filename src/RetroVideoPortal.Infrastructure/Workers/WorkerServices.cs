@@ -95,6 +95,40 @@ public sealed class WorkerRegistry(IDocumentStore<WorkerRecord> store, TimeProvi
         return true;
     }
 
+    /// <summary>Stellt einen Befehl ein; ein noch laufender wird nicht überschrieben (außer er ist veraltet).</summary>
+    public async Task<bool> QueueCommandAsync(string workerId, WorkerCommandKind kind, int maxJobs, int seconds, CancellationToken ct = default)
+    {
+        if (!Enum.IsDefined(kind)) return false;
+        var queued = false;
+        var now = time.GetUtcNow();
+        await ChangeAsync(workerId, x =>
+        {
+            queued = !x.Revoked && (x.Command is null || x.Command.State == WorkerCommandState.Done || now - x.Command.CreatedUtc > WorkerCommand.Lifetime);
+            return queued ? x with { Command = WorkerCommand.Create(kind, maxJobs, seconds, now) } : x;
+        }, ct);
+        return queued;
+    }
+
+    /// <summary>Übergibt einen wartenden Befehl genau einmal an den Worker.</summary>
+    public async Task<WorkerCommand?> TakeCommandAsync(string workerId, CancellationToken ct = default)
+    {
+        var now = time.GetUtcNow();
+        if ((await store.GetAsync(workerId, ct)) is not { } found || found.Value.Command is not { State: WorkerCommandState.Pending } command
+            || now - command.CreatedUtc > WorkerCommand.Lifetime) return null;
+        return await store.TryUpdateAsync(workerId, found.Value with { Command = command with { State = WorkerCommandState.Running } }, found.ETag, ct) ? command : null;
+    }
+
+    public async Task<bool> ReportCommandAsync(string workerId, string commandId, string? output, bool done, CancellationToken ct = default)
+    {
+        var accepted = false;
+        await ChangeAsync(workerId, x =>
+        {
+            accepted = x.Command is { State: WorkerCommandState.Running } c && c.Id == commandId;
+            return accepted ? x with { Command = x.Command! with { Output = WorkerCommand.Clean(output), State = done ? WorkerCommandState.Done : WorkerCommandState.Running, FinishedUtc = done ? time.GetUtcNow() : null } } : x;
+        }, ct);
+        return accepted;
+    }
+
     public Task<bool> SetBenchmarkAsync(string workerId, double score, CancellationToken ct = default) =>
         ChangeAsync(workerId, x => x with { BenchmarkScore = double.IsFinite(score) ? Math.Clamp(score, 0, 1000) : 0 }, ct);
 

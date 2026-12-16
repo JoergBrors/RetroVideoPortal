@@ -14,7 +14,7 @@ public static class Cli
         rvp-worker <Befehl>
           register --portal <https-Adresse> --worker-id <ID> [--code <Code>] [--name <Name>] [--ffmpeg <Pfad>] [--ffprobe <Pfad>] [--work-dir <Pfad>]
                    Der Code kann auch über RVP_REGISTRATION_CODE oder die Eingabeaufforderung kommen (nicht im Shell-Verlauf).
-          run      Aufträge abholen und konvertieren
+          run [--notify]   Aufträge abholen und konvertieren; --notify meldet Ereignisse als Desktop-Benachrichtigung (Linux, macOS)
           status   Konfiguration und Erreichbarkeit des Portals
           doctor   Voraussetzungen prüfen (FFmpeg, Encoder, Portal, Speicher); bei fehlendem FFmpeg: rvp-worker tools install
           benchmark [--jobs 1,2,4] [--seconds 20] [--report]   Durchsatz mit synthetischen Daten messen
@@ -33,7 +33,7 @@ public static class Cli
             {
                 case "version": Console.WriteLine($"rvp-worker {Version()} ({System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier})"); return 0;
                 case "register": return await RegisterAsync(options, configPath);
-                case "run": return await RunWorkerAsync(configPath);
+                case "run": return await RunWorkerAsync(configPath, options.ContainsKey("notify"));
                 case "status": return await StatusAsync(configPath);
                 case "doctor": return await DoctorAsync(configPath);
                 case "benchmark": return await BenchmarkAsync(options, configPath);
@@ -103,6 +103,9 @@ public static class Cli
         return (config, new ExternalIdentityStore(configPath, SecretStores.Create(WorkerConfig.Home)));
     }
 
+    public static IIdentityStore Identities(WorkerConfig config) =>
+        new ExternalIdentityStore(Path.Combine(WorkerConfig.Home, "worker.json"), SecretStores.Create(WorkerConfig.Home));
+
     private static HttpClient Authenticated(WorkerConfig config, WorkerIdentity identity)
     {
         var http = new HttpClient { BaseAddress = new Uri(config.PortalUrl), Timeout = TimeSpan.FromSeconds(30) };
@@ -111,17 +114,18 @@ public static class Cli
         return http;
     }
 
-    private static async Task<int> RunWorkerAsync(string configPath)
+    private static async Task<int> RunWorkerAsync(string configPath, bool notify)
     {
+        using var instance = InstanceLock.TryAcquire();
+        if (instance is null) { Console.Error.WriteLine("Es läuft bereits ein Worker dieses Benutzers (Tray oder Dienst)."); return 1; }
+        var activity = new WorkerActivity();
+        if (notify) activity.Notify += Notifications.Show;
         if (Load(configPath) is not var (config, identities)) return 1;
-        var work = config.WorkDirectory ?? Path.Combine(WorkerConfig.Home, "work");
-        Directory.CreateDirectory(work);
         using var stop = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
         using var term = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGTERM, c => { c.Cancel = true; stop.Cancel(); });
         Console.WriteLine($"Worker {config.Name} ({config.WorkerId}) → {config.PortalUrl}");
-        try { await new ApiWorker(new Uri(config.PortalUrl), identities, null, work).RunAsync(stop.Token); }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        await WorkerRunner.RunAsync(config, activity, stop.Token);
         return 0;
     }
 
@@ -129,6 +133,12 @@ public static class Cli
     {
         if (Load(configPath) is not var (config, identities)) return 1;
         Console.WriteLine($"Version        {Version()}\nPortal         {config.PortalUrl}\nWorker         {config.Name} ({config.WorkerId})\nKonfiguration  {configPath}");
+        if (WorkerActivity.Read(WorkerActivity.StatusPath) is { } live && live.UpdatedUtc > DateTimeOffset.UtcNow.AddSeconds(-10))
+        {
+            Console.WriteLine($"Läuft          {live.Headline}; fertig {live.Completed}, fehlgeschlagen {live.Failed}");
+            foreach (var job in live.Jobs) Console.WriteLine($"  {WorkerSnapshot.Describe(job)}\n    {job.Detail}");
+        }
+        else Console.WriteLine("Läuft          nein");
         var identity = identities.Load();
         Console.WriteLine($"Schlüssel      {(identity is null ? "fehlt im Schlüsselspeicher" : "vorhanden (wird nicht angezeigt)")}");
         if (identity is null) return 1;
@@ -144,10 +154,11 @@ public static class Cli
         return 0;
     }
 
-    private static async Task<int> DoctorAsync(string configPath)
+    internal static async Task<int> DoctorAsync(string configPath, TextWriter? writer = null)
     {
+        var output = writer ?? Console.Out;
         var problems = 0;
-        void Check(string name, bool ok, string detail) { Console.WriteLine($"{(ok ? "OK    " : "FEHLER")} {name}: {detail}"); if (!ok) problems++; }
+        void Check(string name, bool ok, string detail) { output.WriteLine($"{(ok ? "OK    " : "FEHLER")} {name}: {detail}"); if (!ok) problems++; }
         var config = WorkerConfig.Read(configPath);
         if (config is not null) UseTools(config);
         foreach (var (name, path) in new[] { ("ffmpeg", Tools.Ffmpeg), ("ffprobe", Tools.Ffprobe) })
@@ -183,7 +194,7 @@ public static class Cli
                 }
                 catch (HttpRequestException e) { Check("Portal", false, e.Message); }
         }
-        Console.WriteLine(problems == 0 ? "\nAlles in Ordnung." : $"\n{problems} Problem(e) gefunden.");
+        output.WriteLine(problems == 0 ? "\nAlles in Ordnung." : $"\n{problems} Problem(e) gefunden.");
         return problems == 0 ? 0 : 1;
     }
 

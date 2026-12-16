@@ -20,7 +20,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=$bin run
+ExecStart=$bin run --notify
 Restart=on-failure
 RestartSec=10
 # Eingeschränkte Rechte
@@ -41,6 +41,12 @@ case "${1:-}" in
   install) copy_binary "${2:-}"; write_unit; systemctl --user enable rvp-worker.service
            echo "Installiert. Jetzt: $bin register --portal https://... --worker-id ... ; danach: $0 start"
            echo "Damit der Dienst ohne Anmeldung läuft: sudo loginctl enable-linger $USER (einmalig, braucht Administratorrechte)" ;;
+  install-tray)
+    # Nur mit grafischer Oberfläche: Autostart-Eintrag für das Statusleisten-Programm (führt den Worker selbst aus).
+    [ -f "${2:-}" ] || { echo "Bitte den Pfad zur Datei rvp-worker-tray angeben." >&2; exit 2; }
+    mkdir -p "$bin_dir" "${XDG_CONFIG_HOME:-$HOME/.config}/autostart"; install -m 755 "$2" "$bin_dir/rvp-worker-tray"
+    printf '[Desktop Entry]\nType=Application\nName=rvp-worker\nExec="%s"\nTerminal=false\n' "$bin_dir/rvp-worker-tray" > "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/rvp-worker-tray.desktop"
+    echo "Startet bei der nächsten Anmeldung. Nicht zusammen mit dem systemd-Dienst nötig." ;;
   update)  systemctl --user stop rvp-worker.service || true; copy_binary "${2:-}"; systemctl --user start rvp-worker.service; echo "Aktualisiert und gestartet." ;;
   start)   systemctl --user start rvp-worker.service; echo "Gestartet. Protokoll: journalctl --user -u rvp-worker -f" ;;
   stop)    systemctl --user stop rvp-worker.service; echo "Gestoppt." ;;

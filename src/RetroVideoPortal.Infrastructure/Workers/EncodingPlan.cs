@@ -53,7 +53,6 @@ public static class FfmpegArgs
     /// <summary>Geräteinitialisierung vor dem Eingang.</summary>
     public static string[] Device(string encoder, string vaapiDevice) => encoder switch
     {
-        "h264_qsv" => ["-init_hw_device", "qsv=hw", "-filter_hw_device", "hw"],
         "h264_vaapi" => ["-init_hw_device", $"vaapi=va:{vaapiDevice}", "-filter_hw_device", "va"],
         _ => []
     };
@@ -61,7 +60,7 @@ public static class FfmpegArgs
     /// <summary>Filteranhang, der die Bilder an den Encoder übergibt (nur für Encoder mit Gerätespeicher).</summary>
     public static string Upload(string encoder) => encoder switch
     {
-        "h264_qsv" => "format=nv12,hwupload=extra_hw_frames=64",
+        "h264_qsv" => "format=nv12",
         "h264_vaapi" => "format=nv12,hwupload",
         _ => ""
     };

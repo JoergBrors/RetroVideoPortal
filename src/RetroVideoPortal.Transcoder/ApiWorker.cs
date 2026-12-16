@@ -11,7 +11,7 @@ using RetroVideoPortal.Infrastructure.Workers;
 namespace RetroVideoPortal.Transcoder;
 
 /// <summary>Worker, der Aufträge über die Portal-API holt. Er kennt weder Portaldaten noch Storage-Schlüssel.</summary>
-public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? bootstrapFile, string workDirectory)
+public sealed partial class ApiWorker(Uri portal, IIdentityStore identities, string? bootstrapFile, string workDirectory)
 {
     private sealed record Bootstrap(string WorkerId, string Code);
     private sealed record Claim(string JobId, string JobType, long FencingToken);
@@ -49,6 +49,8 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
     private readonly string _vaapiDevice = Environment.GetEnvironmentVariable("WORKER_VAAPI_DEVICE") ?? "/dev/dri/renderD128";
     private List<string> _working = [Encoders.Cpu];
     private int _active;
+    /// <summary>Status und Ereignisse für Tray, Statusdatei und Benachrichtigungen.</summary>
+    public WorkerActivity Activity { get; init; } = new();
     private string? _problem;
     private SystemMetrics? _metrics;
     private readonly SemaphoreSlim _registering = new(1, 1);
@@ -75,6 +77,7 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
         }
         Console.WriteLine($"Worker.Encoders {string.Join(',', _working)} Selected {Encoders.Choose(_requestedEncoder, _working)}");
         _metrics = new SystemMetrics(workDirectory, () => Volatile.Read(ref _active), _maxJobs, CacheMegabytes);
+        Activity.Environment(string.Join(',', _working), _problem);
         var loops = new List<Task> { HeartbeatLoopAsync(ct) };
         if (_problem is null)
         {
@@ -91,14 +94,16 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
             try
             {
                 using var response = await SendAsync("heartbeat", new { platform = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, version = "1", encoders = string.Join(',', _working), name = _name, metrics = _metrics?.Sample() with { Problem = _problem } }, ct);
+                Activity.Connection(response?.IsSuccessStatusCode == true);
                 // Für den Container-Healthcheck.
                 if (response?.IsSuccessStatusCode == true)
                 {
                     await File.WriteAllTextAsync(Path.Combine(workDirectory, "heartbeat"), "", ct);
                     await RefreshConfigurationAsync(ct);
+                    StartCommand(await response.Content.ReadFromJsonAsync<HeartbeatReply>(PortalJson, ct), ct);
                 }
             }
-            catch (Exception e) when (!ct.IsCancellationRequested) { Console.Error.WriteLine($"Worker.HeartbeatFailed {e.GetType().Name}"); }
+            catch (Exception e) when (!ct.IsCancellationRequested) { Console.Error.WriteLine($"Worker.HeartbeatFailed {e.GetType().Name}"); Activity.Connection(false); }
             await Task.Delay(_heartbeat, ct);
         }
     }
@@ -120,6 +125,7 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
         {
             try
             {
+                if (Activity.Paused) { await Task.Delay(TimeSpan.FromSeconds(2), ct); continue; }
                 // Zu wenig freier Platz: keine neuen Aufträge, bis wieder Platz ist.
                 if (FreeBytes() < _minFreeBytes) { _cache.Evict(); await Task.Delay(_poll, ct); continue; }
                 using var response = await SendAsync("jobs/claim", new { jobTypes }, ct);
@@ -153,8 +159,12 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
         var percent = 0;
         var phase = "Downloading";
         var detail = "";
+        double? duration = null;
+        Activity.JobStarted(claim.JobId, claim.JobType);
+        // Ein Sammelpunkt für Portalmeldung und lokale Anzeige.
+        (string, string) State() { var s = (Volatile.Read(ref phase), Volatile.Read(ref detail)); Activity.JobUpdate(claim.JobId, s.Item1, Volatile.Read(ref percent), s.Item2, duration); return s; }
         using var done = new CancellationTokenSource();
-        var reporting = ReportLoopAsync(path, claim, () => Volatile.Read(ref percent), () => (Volatile.Read(ref phase), Volatile.Read(ref detail)), limit, done.Token);
+        var reporting = ReportLoopAsync(path, claim, () => Volatile.Read(ref percent), State, limit, done.Token);
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
@@ -175,7 +185,8 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
             Volatile.Write(ref phase, "Analyzing");
 
             var probe = await Conversion.ProbeAsync(source.Path, limit.Token);
-            var mediaInfo = $"{probe.Width}x{probe.Height}";
+            duration = probe.DurationSeconds;
+            var mediaInfo = $"{probe.Width}x{probe.Height}, {TimeSpan.FromSeconds(probe.DurationSeconds):hh\\:mm\\:ss}";
             var output = work.CreateSubdirectory("out").FullName;
             var container = new BlobContainerClient(credentials.OutputUrl, options);
             var uploads = new List<Task>();
@@ -202,7 +213,9 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
                 while (!encoding.IsCompleted)
                 {
                     await Task.WhenAny(encoding, Task.Delay(TimeSpan.FromSeconds(2), limit.Token));
-                    Volatile.Write(ref detail, $"{hlsOptions.Encoder}; {sent.Count} Segmente hochgeladen");
+                    var (speed, _) = WorkerActivity.Estimate(Volatile.Read(ref percent), duration, System.Diagnostics.Stopwatch.GetElapsedTime(started) - downloaded);
+                    Volatile.Write(ref detail, $"Quelle {mediaInfo}; {hlsOptions.Encoder}{(speed is { } x ? $" {x:0.0}× Echtzeit" : "")}; Segmente hochgeladen {uploads.Count(t => t.IsCompletedSuccessfully)}/{sent.Count}");
+                    State();
                     foreach (var folder in Directory.Exists(output) ? Directory.EnumerateDirectories(output) : [])
                         foreach (var segment in Directory.EnumerateFiles(folder, "seg*.m4s").OrderBy(x => x, StringComparer.Ordinal).SkipLast(1))
                             if (!encoding.IsCompleted && sent.Add(segment)) uploads.Add(UploadAsync(segment));
@@ -220,7 +233,9 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
             await Task.WhenAll(rest.Where(x => !x.EndsWith(HlsLayout.MasterPlaylist, StringComparison.Ordinal)).Select(UploadAsync));
             foreach (var master in rest.Where(x => x.EndsWith(HlsLayout.MasterPlaylist, StringComparison.Ordinal))) await UploadAsync(master);
             Volatile.Write(ref phase, "Validating");
+            State();
             using (await ExpectAsync(await SendAsync($"{path}/complete", token, limit.Token))) { }
+            Activity.JobFinished(claim.JobId, true, $"{claim.JobType} in {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds:F0} s mit {encoder}.");
             Console.WriteLine($"Job.Completed {claim.JobId} Type {claim.JobType} Encoder {encoder} Mode {mode} Cached {source.WasCached} DownloadSeconds {downloaded.TotalSeconds:F0} EncodedAtSeconds {encoded.TotalSeconds:F0} TotalSeconds {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds:F0}");
         }
         catch (Exception e) when (!stopping.IsCancellationRequested)
@@ -229,6 +244,7 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
             var retry = e is not (InvalidDataException or FormatException or IndexOutOfRangeException);
             var error = e is RequestFailedException failed ? $"Storage{failed.Status}" : e.GetType().Name;
             Console.Error.WriteLine($"Job.Failed {claim.JobId} {error} {(e is InvalidDataException ? e.Message : "")}");
+            Activity.JobFinished(claim.JobId, false, $"{claim.JobType}: {error}{(retry ? " (wird wiederholt)" : "")}");
             using var _ = await SendAsync($"{path}/fail", new { fencingToken = claim.FencingToken, error, retry }, stopping);
         }
         finally
@@ -247,7 +263,7 @@ public sealed class ApiWorker(Uri portal, IIdentityStore identities, string? boo
         {
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(5), done);
+                for (var i = 0; i < 5; i++) { await Task.Delay(TimeSpan.FromSeconds(1), done); state(); }
                 using var response = await SendAsync($"{path}/progress", new { fencingToken = claim.FencingToken, stage = claim.JobType, progress = percent(), phase = state().Phase, detail = state().Detail }, done);
                 if (response?.StatusCode == HttpStatusCode.Conflict) { job.Cancel(); return; }
             }

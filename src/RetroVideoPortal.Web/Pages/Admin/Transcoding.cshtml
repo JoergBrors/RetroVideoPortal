@@ -153,6 +153,26 @@
                             }
                         </td>
                     </tr>
+                    if (!w.Revoked && w.SecretHash.Length > 0)
+                    {
+                        <tr><td colspan="9">
+                            <details open="@(w.Command is not null && w.Command.State != WorkerCommandState.Done)">
+                                <summary>Befehle und Ausgabe – @w.Name</summary>
+                                <form method="post" asp-page-handler="Command" class="field-row">
+                                    <input type="hidden" name="id" value="@w.WorkerId" />
+                                    <label>Befehl<select name="kind"><option value="Doctor">Prüfung (doctor)</option><option value="Status">Status</option><option value="Benchmark">Benchmark</option><option value="DetectEncoders">Encoder neu erkennen</option><option value="ClearCache">Cache leeren</option><option value="Pause">Anhalten</option><option value="Resume">Fortsetzen</option></select></label>
+                                    <label>Benchmark: parallele Aufträge bis<select name="maxJobs"><option>1</option><option>2</option><option>4</option></select></label>
+                                    <label>Benchmark: Videolänge (s)<input type="number" name="seconds" min="5" max="30" value="10" /></label>
+                                    <div class="actions"><button type="submit">Senden</button></div>
+                                </form>
+                                @if (w.Command is { } command)
+                                {
+                                    <p class="muted">@command.Kind · @(command.State == WorkerCommandState.Pending ? "wartet auf den Worker" : command.State == WorkerCommandState.Running ? "läuft" : "fertig") · @command.CreatedUtc.ToString("u") · <a href="?section=workers">Ausgabe aktualisieren</a></p>
+                                    <pre style="max-height:20rem;overflow:auto">@(command.Output.Length > 0 ? command.Output : "(noch keine Ausgabe)")</pre>
+                                }
+                            </details>
+                        </td></tr>
+                    }
                 }
                 @if (Model.Workers.Count == 0) { <tr><td colspan="9" class="muted">Noch kein Worker. Der mitgelieferte Docker-Worker erscheint nach dem Start.</td></tr> }
                 </tbody>

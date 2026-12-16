@@ -6,15 +6,18 @@
 param(
     [Parameter(Mandatory, Position = 0)][ValidateSet('install', 'update', 'start', 'stop', 'uninstall', 'benchmark')][string]$Action,
     [string]$Binary,
-    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'rvp-worker\bin')
+    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'rvp-worker\bin'),
+    # Mit -Tray wird rvp-worker-tray.exe installiert und bei der Anmeldung im Infobereich gestartet (-Binary zeigt dann auf diese Datei).
+    [switch]$Tray
 )
 $ErrorActionPreference = 'Stop'
 $task = 'rvp-worker'
-$exe = Join-Path $InstallDir 'rvp-worker.exe'
+$processName = if ($Tray) { 'rvp-worker-tray' } else { 'rvp-worker' }
+$exe = Join-Path $InstallDir "$processName.exe"
 
 function Stop-Worker {
     Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
-    Get-Process -Name 'rvp-worker' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process -Name $processName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force -ErrorAction SilentlyContinue
 }
 function Copy-Binary {
     if (-not $Binary -or -not (Test-Path $Binary)) { throw "Bitte -Binary <Pfad zu rvp-worker.exe> angeben (siehe scripts/worker/publish.ps1)." }
@@ -25,7 +28,7 @@ function Copy-Binary {
 switch ($Action) {
     'install' {
         Copy-Binary
-        $run = New-ScheduledTaskAction -Execute $exe -Argument 'run'
+        $run = if ($Tray) { New-ScheduledTaskAction -Execute $exe } else { New-ScheduledTaskAction -Execute $exe -Argument 'run' }
         $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
         $settings = New-ScheduledTaskSettingsSet -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) `
             -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
