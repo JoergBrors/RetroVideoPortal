@@ -16,8 +16,9 @@ public static class Cli
                    Der Code kann auch über RVP_REGISTRATION_CODE oder die Eingabeaufforderung kommen (nicht im Shell-Verlauf).
           run      Aufträge abholen und konvertieren
           status   Konfiguration und Erreichbarkeit des Portals
-          doctor   Voraussetzungen prüfen (FFmpeg, Encoder, Portal, Speicher)
+          doctor   Voraussetzungen prüfen (FFmpeg, Encoder, Portal, Speicher); bei fehlendem FFmpeg: rvp-worker tools install
           benchmark [--jobs 1,2,4] [--seconds 20] [--report]   Durchsatz mit synthetischen Daten messen
+          tools install   ffmpeg/ffprobe (BtbN-Build, GPL, mit libx264) in das Worker-Verzeichnis laden, SHA-256 geprüft; ändert nichts am System
           unregister   Beim Portal abmelden und lokale Daten löschen
           version
         """;
@@ -36,6 +37,7 @@ public static class Cli
                 case "status": return await StatusAsync(configPath);
                 case "doctor": return await DoctorAsync(configPath);
                 case "benchmark": return await BenchmarkAsync(options, configPath);
+                case "tools": return await ToolsInstaller.RunAsync(args.Skip(1).FirstOrDefault());
                 case "unregister": return await UnregisterAsync(configPath);
                 default: Console.WriteLine(Usage); return args[0] is "help" or "--help" ? 0 : 2;
             }

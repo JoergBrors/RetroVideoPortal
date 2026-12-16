@@ -178,6 +178,15 @@ public sealed record WorkerConfig(string PortalUrl, string WorkerId, string Name
 
 public static class Tools
 {
-    public static string Ffmpeg { get; set; } = Environment.GetEnvironmentVariable("FFMPEG_PATH") is { Length: > 0 } a ? a : "ffmpeg";
-    public static string Ffprobe { get; set; } = Environment.GetEnvironmentVariable("FFPROBE_PATH") is { Length: > 0 } b ? b : "ffprobe";
+    // Reihenfolge: Umgebungsvariable, dann ein mit "rvp-worker tools install" abgelegtes Programm im Worker-Verzeichnis, dann der Suchpfad.
+    public static string Ffmpeg { get; set; } = Resolve("FFMPEG_PATH", "ffmpeg");
+    public static string Ffprobe { get; set; } = Resolve("FFPROBE_PATH", "ffprobe");
+    public static string ToolsDirectory => Path.Combine(WorkerConfig.Home, "tools");
+
+    private static string Resolve(string variable, string name)
+    {
+        if (Environment.GetEnvironmentVariable(variable) is { Length: > 0 } fromEnvironment) return fromEnvironment;
+        var local = Path.Combine(ToolsDirectory, OperatingSystem.IsWindows() ? name + ".exe" : name);
+        return File.Exists(local) ? local : name;
+    }
 }

@@ -53,9 +53,16 @@ Im Container zeigt Linux die Werte des Docker-Hosts (CPU/RAM), nicht die Contain
    Versuch scheitert. Der danach erzeugte Schlüssel liegt im Schlüsselspeicher des Systems (siehe unten).
 3. `rvp-worker doctor` prüft Verbindung, ffmpeg und Encoder; `rvp-worker run` startet den Worker.
 
+### ffmpeg bereitstellen
+
+`rvp-worker tools install` lädt auf Windows x64 sowie Linux x64/ARM64 einen fertigen ffmpeg-Build (BtbN/FFmpeg-Builds, GPL-Variante wegen libx264, ca. 100–150 MB) in das Worker-Verzeichnis
+(`…/rvp-worker/tools`), prüft die SHA-256-Summe aus derselben Veröffentlichung und ändert weder PATH noch Systemverzeichnisse. Der Befehl läuft nur auf ausdrücklichen Aufruf.
+Die Prüfsumme schützt vor beschädigten Downloads, nicht vor einem kompromittierten Anbieter. Für macOS und Windows ARM64 gibt es keinen automatischen Download:
+ffmpeg selbst bereitstellen und mit `register --ffmpeg/--ffprobe` oder `FFMPEG_PATH`/`FFPROBE_PATH` angeben. Reihenfolge der Suche: Umgebungsvariable, Konfiguration, `tools`-Ordner, Suchpfad.
+
 ### Befehle
 
-`register`, `run`, `doctor`, `benchmark [--jobs 1,2,4] [--seconds 20] [--report]`, `status`, `version`, `unregister`.
+`register`, `run`, `doctor`, `tools install`, `benchmark [--jobs 1,2,4] [--seconds 20] [--report]`, `status`, `version`, `unregister`.
 Der Benchmark nutzt ausschließlich synthetische Testdaten. Mit `--report` geht das Ergebnis an das Portal, das daraus nur Empfehlungen anzeigt.
 
 ### Dienst-Skripte (`scripts/worker/`)

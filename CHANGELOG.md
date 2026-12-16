@@ -1,5 +1,10 @@
 # Changelog
 
+## Unveröffentlicht — ffmpeg-Download im Agent
+
+- `rvp-worker tools install` lädt ffmpeg/ffprobe (BtbN-Build) mit SHA-256-Prüfung in das Worker-Verzeichnis; der Worker findet sie dort automatisch. Windows x64 und Linux x64/ARM64; kein Eingriff in das System.
+- Nicht getestet: der Download selbst (der Testlauf wurde nicht freigegeben); gebaut und kompiliert.
+
 ## Unveröffentlicht — Agent-Download und Betriebswerte
 
 - Adminseite „Worker“: Agent-Dateien je Plattform herunterladen (Größe, SHA-256, nur bekannte Plattformkennungen), fertiger `register`-Befehl nach dem Anlegen.
