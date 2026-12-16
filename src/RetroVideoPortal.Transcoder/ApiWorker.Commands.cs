@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json;
 using RetroVideoPortal.Core;
@@ -36,7 +37,42 @@ public sealed partial class ApiWorker : IRemoteTarget
         }, ct);
     }
 
-    Task IRemoteTarget.DoctorAsync(TextWriter output) => Cli.DoctorAsync(Path.Combine(WorkerConfig.Home, "worker.json"), output);
+    // Prüft den laufenden Worker selbst (Verzeichnis, Identität, Portal), nicht die Konfigurationsdatei eines externen Agents;
+    // so gilt dieselbe Prüfung für den Docker-Worker, den Dienst und das Tray.
+    async Task IRemoteTarget.DoctorAsync(TextWriter output)
+    {
+        var problems = 0;
+        void Check(string name, bool ok, string text) { output.WriteLine($"{(ok ? "OK    " : "FEHLER")} {name}: {text}"); if (!ok) problems++; }
+        output.WriteLine($"rvp-worker {BuildInfo.Version}");
+        foreach (var (name, path) in new[] { ("ffmpeg", Tools.Ffmpeg), ("ffprobe", Tools.Ffprobe) })
+            try
+            {
+                var start = new ProcessStartInfo(path, "-version") { CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                using var process = Process.Start(start)!;
+                var first = await process.StandardOutput.ReadLineAsync() ?? "";
+                await process.WaitForExitAsync();
+                Check(name, process.ExitCode == 0, first);
+            }
+            catch (System.ComponentModel.Win32Exception) { Check(name, false, "nicht gefunden (rvp-worker tools install oder FFMPEG_PATH/FFPROBE_PATH)"); }
+        if (problems == 0)
+        {
+            var working = await Conversion.DetectEncodersAsync(_vaapiDevice, CancellationToken.None);
+            Check("Encoder (echter Probelauf)", working.Count > 0, string.Join(", ", working) + (working.Count == 1 ? " – keine Hardware-Beschleunigung nutzbar" : ""));
+        }
+        try
+        {
+            var free = FreeBytes();
+            var probe = Path.Combine(workDirectory, "doctor.tmp");
+            await File.WriteAllTextAsync(probe, "");
+            File.Delete(probe);
+            Check("Arbeitsverzeichnis", free >= _minFreeBytes, $"{workDirectory}, {free / (1024 * 1024 * 1024)} GB frei, beschreibbar");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Check("Arbeitsverzeichnis", false, e.Message); }
+        Check("Registrierung", _identity is not null, _identity is not null ? "angemeldet" : "nicht angemeldet");
+        using var response = await SendAsync("configuration", null, CancellationToken.None);
+        Check("Portal", response?.IsSuccessStatusCode == true, $"{portal} – HTTP {(response is null ? "–" : ((int)response.StatusCode).ToString())}");
+        output.WriteLine(problems == 0 ? "\nAlles in Ordnung." : $"\n{problems} Problem(e) gefunden.");
+    }
 
     void IRemoteTarget.WriteStatus(TextWriter output)
     {

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unveröffentlicht — Agent 1.1.2
+
+- Gleiche Versionsangabe (ohne Commit) für Docker-Worker, Agenten und Downloadliste; der Docker-Worker meldet jetzt die Prüfsumme seiner DLL.
+- Fehler behoben: Der Portalbefehl „doctor“ prüfte die Konfiguration eines externen Agents und meldete im Container „/app/.config denied“ und „nicht registriert“. Er prüft jetzt den laufenden Worker.
+
 ## Unveröffentlicht — Workerseite schneller beim ersten Aufruf
 
 - Die Prüfsummen der Agent-Dateien werden beim Portalstart im Hintergrund berechnet (gemessen: je Datei rund 0,9 s im Container).

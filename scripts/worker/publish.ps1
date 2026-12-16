@@ -8,8 +8,6 @@ $ErrorActionPreference = 'Stop'
 $Rids = $Rids | ForEach-Object { $_ -split ',' }
 $root = Resolve-Path (Join-Path $PSScriptRoot '../..')
 $version = ([xml](Get-Content (Join-Path $root 'src/RetroVideoPortal.Transcoder/RetroVideoPortal.Transcoder.csproj'))).Project.PropertyGroup.Version
-$commit = git -C $root rev-parse --short=7 HEAD 2>$null
-if ($commit) { $version = "$version+$commit" }
 foreach ($rid in $Rids) {
     $out = Join-Path $root "artifacts/worker/$rid"
     $trayOut = Join-Path $root "artifacts/tray/$rid"

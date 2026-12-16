@@ -139,7 +139,7 @@
                             if (parts.Length == 2 && parts[1].Length >= 16)
                             {
                                 <br /><code title="@parts[1]">sha256 @parts[1][..16]…</code>
-                                if (latest is not null) { <br /><span class="@(latest.Sha256 == parts[1] ? "ok" : "bad")">@(latest.Sha256 == parts[1] ? "aktuelles Paket" : "weicht vom Download ab")</span> }
+                                if (latest is not null && !w.IsLocal) { <br /><span class="@(latest.Sha256 == parts[1] ? "ok" : "bad")">@(latest.Sha256 == parts[1] ? "aktuelles Paket" : "weicht vom Download ab")</span> }
                             }
                         }
                         </td><td>@(w.Encoders.Length > 0 ? w.Encoders : "–")</td><td>@(w.BenchmarkScore > 0 ? $"{w.BenchmarkScore:0.0}× Echtzeit (gemessen)" : "–")</td>

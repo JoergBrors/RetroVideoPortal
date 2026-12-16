@@ -11,7 +11,10 @@ public static class BuildInfo
     private static readonly Lazy<string> Hash = new(() =>
     {
         var running = Environment.ProcessPath;
-        if (running is null || Path.GetFileNameWithoutExtension(running).Equals("dotnet", StringComparison.OrdinalIgnoreCase)) return "";
+        if (running is null) return "";
+        // Im Container läuft "dotnet rvp-worker.dll": dann ist die DLL die maßgebliche Datei.
+        if (Path.GetFileNameWithoutExtension(running).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            running = Path.Combine(AppContext.BaseDirectory, "rvp-worker.dll");
         // Das Tray ist im Paket enthalten; maßgeblich ist die daneben installierte Paketdatei.
         var package = Path.Combine(Path.GetDirectoryName(running)!, OperatingSystem.IsWindows() ? "rvp-worker.exe" : "rvp-worker");
         try

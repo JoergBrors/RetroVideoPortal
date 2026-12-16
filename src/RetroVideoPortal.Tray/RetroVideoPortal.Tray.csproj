@@ -9,7 +9,9 @@
     <!-- WinExe: unter Windows kein Konsolenfenster; auf anderen Systemen ohne Wirkung. -->
     <OutputType>WinExe</OutputType>
     <AssemblyName>rvp-worker-tray</AssemblyName>
-    <Version>1.1.1</Version>
+    <Version>1.1.2</Version>
+    <!-- Dieselbe Versionsangabe in Docker (ohne Git) und bei den Agenten; die Prüfsumme unterscheidet die Builds. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <InvariantGlobalization>true</InvariantGlobalization>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
