@@ -13,4 +13,4 @@ Neu: optionale [KI-Videoanalyse](AI-VIDEO-ANALYSIS.md) mit mehreren Anbietern, B
 2. Vorherigen Stand bauen und starten. Zusätzliche Tabellen und Blobs werden ignoriert und können bleiben.
 
 ## Nicht geprüft
-Echte Anbieteraufrufe, Apple-Agent, echtes Azure Storage, Lasttests, große und HDR-Videos.
+OpenAI- und Azure-Aufrufe (Gemini lief), Apple-Agent, echtes Azure Storage, Lasttests, große und HDR-Videos.

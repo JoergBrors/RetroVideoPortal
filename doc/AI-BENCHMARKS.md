@@ -12,4 +12,7 @@ Die Adminseite exportiert je Analyse (CSV/JSON): Bilder, Bytes, Range-Anfragen, 
 
 Bei dieser kleinen Datei spart der Range-Weg **nichts**. Ersparnisse bei großen Dateien sind eine ungemessene Erwartung. CPU-Zeit wird im Linux-Container als 0 gemeldet (bekannter Fehler der Messung).
 
-Qualität, Kosten und Laufzeit echter Anbieter wurden **nicht** gemessen. Vergleich: dieselben Videos mit „erneut analysieren“ je Anbieter laufen lassen, bewerten, exportieren.
+## Gemini, ein Video (2026-12-16, `gemini-3.1-flash-lite`, Batch)
+35 Bilder, 41 785 Eingabe- und 3 408 Ausgabe-Tokens, berechnet rund 0,0078 USD (Katalogpreis, keine Abrechnung), rund 15 Minuten vom Start bis zum Ergebnis. Ein Einzelfall, keine belastbare Kennzahl.
+
+Qualität wurde nicht bewertet; andere Anbieter wurden **nicht** gemessen. Vergleich: dieselben Videos mit „erneut analysieren“ je Anbieter laufen lassen, bewerten, exportieren.

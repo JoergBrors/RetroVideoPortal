@@ -7,7 +7,7 @@
 - Batch-Protokoll mit Wiederanlauf, Batch-Monitor und JSON-Download.
 - Datenschutzprofile je Video, Budgets mit Reservierung, bearbeitbarer Preiskatalog, Adminseite, CSV/JSON-Export.
 - Worker/Tray 1.2.0: neuer Auftragstyp `frames` mit begrenztem Range-Lesen.
-- Umstieg und Rückweg: `doc/RELEASE-0.2.0.md`. Echte Anbieter und Apple-Agent sind nicht getestet.
+- Umstieg und Rückweg: `doc/RELEASE-0.2.0.md`. Von den echten Anbietern ist nur Gemini gelaufen; der Apple-Agent ist nicht getestet.
 
 ## Unveröffentlicht — Hilfe und Dokumentation
 

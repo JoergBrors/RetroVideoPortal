@@ -10,7 +10,7 @@ Modell, Azure-Ziel und API-Schlüssel lassen sich auf der Adminseite unter *Mode
 | Apple Intelligence | `apple` | lokal (macOS-Agent) | [Apple](AI-APPLE-INTELLIGENCE.md) |
 | Mock | `mock` | lokal, nur Test (`AI_MOCK_PROVIDER=true`) | liefert feste Texte |
 
-**Keiner der echten Anbieter wurde gegen den Dienst getestet**; geprüft sind Anfrageformat und Antwortverarbeitung mit nachgebildeten Antworten.
+**Gegen den echten Dienst gelaufen ist nur Gemini** (2026-12-16, Inline-Batch). OpenAI und Azure sind nur mit nachgebildeten Antworten geprüft.
 
 ## Strategien
 | Strategie | Auswahl |

@@ -9,6 +9,8 @@
 
 Preise: [Kostenkontrolle](AI-COST-MANAGEMENT.md).
 
-**Vor dem ersten echten Einsatz prüfen** (auf den gelesenen Seiten nicht belegt): Feldnamen für den JSON-Modus, Form der Ergebnisdatei je Schlüssel, HTTP-Methode zum Abbrechen, Bild-Tokens (angenommen: 1100 je Bild), Abschalten von „Thinking“.
+Am 2026-12-16 mit `gemini-3.1-flash-lite` erfolgreich gelaufen (Inline-Batch, 35 Bilder). Ein Lauf scheiterte, weil die Antwort bei 1500 Ausgabe-Tokens abgeschnitten wurde; „Ausgabe-Tokens“ auf mindestens 4000 setzen.
+
+**Noch ungeprüft:** der Weg über die File API (über 15 MB), Abbrechen, Abschalten von „Thinking“, die Genauigkeit der angenommenen 1100 Bild-Tokens.
 
 Doku: <https://ai.google.dev/gemini-api/docs/batch-api> (leitet auf aistudio.google.com weiter).

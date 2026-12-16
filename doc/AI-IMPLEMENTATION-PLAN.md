@@ -17,7 +17,7 @@ Branch `feature/v0.2.0-ai-analysis`. Kein Push, Tag, Deployment oder kostenpflic
 | 1 Analyse, Plan | erledigt |
 | 2 AI Core | erledigt |
 | 3 Frame Extraction | erledigt (ohne Szenenerkennung) |
-| 4 Cloudprovider | implementiert, nicht gegen echte Dienste getestet |
+| 4 Cloudprovider | implementiert; nur Gemini gegen den echten Dienst gelaufen |
 | 5 Apple-Agent | Code geschrieben, nicht gebaut |
 | 6 Portal-Integration | erledigt |
 | 7 Benchmark | Export und eine lokale Messung; kein Anbietervergleich |

@@ -6,7 +6,7 @@ Identity/Rollen, Benutzerpflege, private MP4-Uploads und Versionen, OTP-Freigabe
 
 ## 0.2.0 — KI-Videoanalyse (umgesetzt, teilweise ungetestet)
 
-Offen: je ein freigegebener Testlauf pro Cloudanbieter, Apple-Agent auf einem Mac bauen und prüfen, Messungen mit großen Videos.
+Offen: freigegebene Testläufe mit OpenAI und Azure, Apple-Agent auf einem Mac bauen und prüfen, Messungen mit großen Videos.
 
 Ideen danach: Szenenerkennung, periodisches Aufräumen verwaister Bilder, Suche über freigegebene Schlagwörter, Tonspur-Auswertung (eigene Datenschutzentscheidung).
 
