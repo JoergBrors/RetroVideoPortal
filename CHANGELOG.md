@@ -1,5 +1,11 @@
 # Changelog
 
+## Unveröffentlicht — Hilfe und Dokumentation
+
+- Neue bebilderte Schritt-für-Schritt-Hilfe (`doc/hilfe.md`); README und Worker-Anleitung aktualisiert.
+- Fehler behoben: Videobibliothek und Freigaben zeigten `v@video.Version` bzw. `v@share.Version` statt der Versionsnummer.
+- Veraltete Hinweise auf der Upload- und der Workerseite korrigiert.
+
 ## Unveröffentlicht — Agent 1.1.2
 
 - Gleiche Versionsangabe (ohne Commit) für Docker-Worker, Agenten und Downloadliste; der Docker-Worker meldet jetzt die Prüfsumme seiner DLL.

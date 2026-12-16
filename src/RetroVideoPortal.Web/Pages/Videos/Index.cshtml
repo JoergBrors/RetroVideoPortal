@@ -21,7 +21,7 @@
             }
             else if (job.Status == "Failed") { <p class="bad">Batch-Beschreibung fehlgeschlagen: @job.Error</p> }
             else { <p class="muted">Batch-Beschreibung angefordert (bis zu 24 Stunden).</p> }
-        }</td><td>v@video.Version</td><td>@video.FileName</td><td>@Model.Size(video.SizeBytes)</td><td>@video.CreatedUtc.ToString("u")</td><td><code>@(video.ETag.Length > 16 ? video.ETag[..16] + "…" : video.ETag)</code><br /><span class="muted">@video.ContentType</span></td><td>@(video.Archived ? "Archiviert" : "Aktiv")
+        }</td><td>v@(video.Version)</td><td>@video.FileName</td><td>@Model.Size(video.SizeBytes)</td><td>@video.CreatedUtc.ToString("u")</td><td><code>@(video.ETag.Length > 16 ? video.ETag[..16] + "…" : video.ETag)</code><br /><span class="muted">@video.ContentType</span></td><td>@(video.Archived ? "Archiviert" : "Aktiv")
         @if (Model.Conversions.TryGetValue(video.Id, out var conversion))
         {
             <div data-conversion="@video.Id" data-final="@(conversion.Final ? "true" : "false")" role="status">

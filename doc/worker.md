@@ -1,5 +1,7 @@
 # Transcoder-Worker (`rvp-worker`)
 
+Bebilderte Kurzfassung: [Hilfe, Abschnitte 7 und 8](hilfe.md#7-videokonvertierung-verwalten-admin).
+
 Der Worker wandelt hochgeladene Videos in eine abspielbare MP4 und in adaptives HLS um. Er läuft entweder als Standard-Container im Docker-Stack
 (automatisch) oder zusätzlich auf einem eigenen Rechner (macOS, Windows, Linux). Beide sprechen dieselbe Worker-API des Portals.
 
@@ -27,7 +29,7 @@ Zurück zum alten Verhalten: `docker compose -f docker-compose.yml -f docker-com
 ### Voraussetzungen
 
 - Das Portal muss per **HTTPS** erreichbar sein (http nur für `localhost` mit `--allow-insecure-localhost`).
-- `ffmpeg` und `ffprobe` (Version 6 oder neuer empfohlen) im Pfad oder per `--ffmpeg`/`--ffprobe`. **Das Programm installiert nichts selbst.**
+- `ffmpeg` und `ffprobe` (Version 6 oder neuer empfohlen) im Pfad oder per `--ffmpeg`/`--ffprobe`. Fehlen sie, lädt `setup` bzw. `tools install` sie auf Windows x64 und Linux auf Nachfrage für den Benutzer herunter (siehe unten).
 - Bei lokalem Storage (Azurite) muss `WORKERS_TRANSFER_ENDPOINT` auf eine vom Worker erreichbare Adresse zeigen. Docker-interne Namen und
   `localhost` werden nie an externe Worker gegeben; ohne erreichbare Adresse bekommt ein externer Worker keinen Auftrag.
 - Plattformen (self-contained, kein .NET nötig): `linux-x64`, `linux-arm64`, `osx-arm64`, `osx-x64`, `win-x64`, `win-arm64`.
@@ -37,7 +39,7 @@ Zurück zum alten Verhalten: `docker compose -f docker-compose.yml -f docker-com
 
 Admin → *Videokonvertierung* → *Worker* → „Worker-Agent herunterladen“. Dort stehen die vorab gebauten Dateien (`scripts/worker/publish.*`) mit Größe und SHA-256.
 Das Portal liest sie nur lesend aus `Workers:AgentDirectory` (im Compose-Stack `./artifacts/worker`, änderbar mit `WORKER_AGENT_DIRECTORY`). Ohne Dateien zeigt die Seite einen Hinweis.
-Nach dem Anlegen eines Workers zeigt die Seite den fertigen `register`-Befehl mit Portal-Adresse, Worker-ID und einmaligem Code.
+Nach dem Anlegen eines Workers zeigt die Seite einmalig Worker-ID, Code und den passenden Befehl.
 Der Agent selbst enthält keine Geheimnisse; erst der Code verbindet ihn.
 
 ### Verwaltung
@@ -115,7 +117,7 @@ Apple-Medien-Engines getroffen; was ein Mac tatsächlich leistet, zeigt nur `rvp
 
 ## Bekannte Grenzen
 
-- Nicht mit echter Hardware geprüft: NVENC, QSV, VAAPI, AMF, VideoToolbox (im Container scheiterten sie erwartungsgemäß und fielen auf CPU zurück).
+- QSV wurde auf einem Windows-Laptop mit Intel-Grafik mit echten Aufträgen geprüft. Nicht mit echter Hardware geprüft: NVENC, VAAPI, AMF, VideoToolbox.
 - Nicht geprüft: Azure Storage mit dem Worker, die Dienst-Skripte auf Zielsystemen, macOS-Keychain und libsecret.
 - Nicht umgesetzt: sicheres Remux ohne Neukodierung, HEVC/AV1 als Option, 2160p, worker-spezifische Einstellungsebene, Rückstau-Meldung beim Upload.
 - Reste abgebrochener Versuche (Ausgabe-Generationen) werden nur bei Löschung des Videos bereinigt.

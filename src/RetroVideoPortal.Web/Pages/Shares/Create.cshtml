@@ -12,7 +12,7 @@
             <option value="">Bitte auswählen</option>
             @foreach (var video in Model.Videos)
             {
-                <option value="@video.Id">@video.Title · v@video.Version · @video.FileName</option>
+                <option value="@video.Id">@video.Title · v@(video.Version) · @video.FileName</option>
             }
         </select>
     </label>

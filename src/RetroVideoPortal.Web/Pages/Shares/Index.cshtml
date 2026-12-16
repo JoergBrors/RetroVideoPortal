@@ -9,7 +9,7 @@
 <section class="box"><div class="table-wrap"><table><thead><tr><th>Video</th><th>Empfänger</th><th>Mailstatus</th><th>Freigabe</th><th>Player</th><th>Transfer</th><th>Fortschritt</th><th>Messquelle</th><th>Kenntnisnahme</th><th>Gültig bis</th><th>Aktionen</th></tr></thead><tbody>
 @foreach (var share in Model.Rows)
 {
-    <tr><td>@share.VideoTitle<br /><span class="muted">v@share.Version · @share.ShareId[..8]</span></td><td>@share.Email</td>
+    <tr><td>@share.VideoTitle<br /><span class="muted">v@(share.Version) · @share.ShareId[..8]</span></td><td>@share.Email</td>
         <td>@share.MailStatus
             @if (share.Simulated)
             {

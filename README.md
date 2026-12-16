@@ -1,13 +1,17 @@
 # retroVideoPortal 0.1.0
 
-Lokales Webportal zum privaten Speichern und Teilen von MP4-Videos. Die App verwendet ASP.NET Core 10 LTS, ASP.NET Core Identity, SQLite, Azure Blob/Table Storage (lokal Azurite) und Mailpit. Die Weboberfläche lehnt sich an den bereitgestellten Retro-Portalentwurf an. Der ursprüngliche HTML-Klickdummy liegt unter [`doc/prototype/legacy-demo.html`](doc/prototype/legacy-demo.html).
+Lokales Webportal zum privaten Speichern und Teilen von Videos (MP4 und WMV) mit automatischer Konvertierung in adaptives Streaming. Die App verwendet ASP.NET Core 10 LTS, ASP.NET Core Identity, SQLite, Azure Blob/Table Storage (lokal Azurite) und Mailpit. Die Weboberfläche lehnt sich an den bereitgestellten Retro-Portalentwurf an. Der ursprüngliche HTML-Klickdummy liegt unter [`doc/prototype/legacy-demo.html`](doc/prototype/legacy-demo.html).
+
+**Neu hier? Die [bebilderte Schritt-für-Schritt-Hilfe](doc/hilfe.md)** führt von der Installation über Upload und Freigabe bis zum externen Worker.
+
+![Wiedergabe beim Empfänger](doc/hilfe/bilder/20-empfang-player.png)
 
 ## Lokal starten (Docker Desktop)
 
 Voraussetzungen: Docker Desktop mit Compose und eine freigegebene lokale Arbeitskopie.
 
 1. `.env.example` nach `.env` kopieren. Die voreingestellten Ports können dort geändert werden.
-2. PowerShell: `./scripts/init-admin.ps1` (oder Bash: `./scripts/init-admin.sh`). Der erste Aufruf baut und startet Portal, Azurite und Mailpit. Danach richtet das Skript interaktiv den ersten Administrator ein. Es existiert kein Standardkennwort.
+2. PowerShell: `./scripts/init-admin.ps1` (oder Bash: `./scripts/init-admin.sh`). Der erste Aufruf baut und startet Portal, Transcoder-Worker, Azurite und Mailpit. Danach richtet das Skript interaktiv den ersten Administrator ein. Es existiert kein Standardkennwort.
 3. Öffnen: Portal [http://localhost:8080](http://localhost:8080), Mailpit [http://localhost:8025](http://localhost:8025), Healthcheck [http://localhost:8080/health](http://localhost:8080/health). Azurite verwendet lokal die Hostports 11000–11002.
 4. Anmelden auf der Portal-Startseite. Als Admin können Sie unter „Benutzer & System“ weitere Uploader/Admins anlegen. Ein temporäres Kennwort wird einmalig angezeigt und muss beim ersten Login geändert werden.
 
@@ -15,7 +19,7 @@ Kennwörter müssen mindestens sechs Zeichen lang sein; Groß-/Kleinbuchstaben, 
 
 Stoppen: `docker compose down`. Die Daten bleiben in den Docker-Volumes. Vollständiges Zurücksetzen (löscht Benutzer, Videos und lokale Postfächer): `docker compose down -v`.
 
-## Funktionen in 0.1.0
+## Funktionen
 
 - Anmelde-Landingpage und Benutzer-/Rollenpflege (Admin, Uploader), gesperrte offene Registrierung.
 - Direkter, fortsetzbarer Azure-Blockupload mit blobgebundenem Write-SAS, maximaler SAS-Laufzeit, Status, Rate, Restzeit und verzögertem Cleanup; private temporäre und endgültige Container.
@@ -24,6 +28,9 @@ Stoppen: `docker compose down`. Die Daten bleiben in den Docker-Volumes. Vollst�
 - Einmalcode ist zehn Minuten gültig, wird nur als HMAC gespeichert und nach höchstens fünf Prüfversuchen gesperrt.
 - HTML5-Player und direkter Streaming-Link für externe Player mit HTTP Range sowie separatem Read-only-Downloadlink aus privatem Blob Storage. Standard-SAS-Laufzeit 15 Minuten; Heartbeat und Erneuerung prüfen Freigabe/Widerruf. Bereits ausgestellte SAS-Links funktionieren bis zum Ablauf weiter.
 - Playback-Sitzungen und zusammengefasste Player-Telemetrie (Standardheartbeat 10 Sekunden) in Azure Table Storage; exakte Streaming-Bytes bleiben unbekannt.
+- Automatische Konvertierung in adaptives HLS (WMV zusätzlich in MP4) durch den Docker-Worker.
+- Externe Worker (`rvp-worker` 1.1.2) für Windows, Linux und macOS mit Download im Portal, einmaligem Registrierungscode, geführter Einrichtung, Tray und optionaler Hardware-Kodierung.
+- Adminseite *Videokonvertierung*: Betriebsart, Profile, Qualitätsstufen, Worker mit Betriebswerten und festen Fernbefehlen, Warteschlange, Speicher, Monitoring, Diagnose.
 - Persistente SQLite-/Azurite-/Mailpit-Volumes, `/health`, Bereinigung abgelaufener Uploads und rollenbasierte Seiten.
 
 ## Tests und lokale Entwicklung
@@ -55,11 +62,12 @@ Die MP4-Grenzen, Benutzerquote (Standard 10 GiB je Benutzer) und parallelen Bloc
 
 ## Projektunterlagen
 
+- Anleitungen: [Hilfe mit Bildschirmfotos](doc/hilfe.md) · [Worker-Anleitung](doc/worker.md)
 - [Anforderungen](doc/anforderungen.md) · [GUI und Screens](doc/gui.md) · [Architekturüberblick](doc/architektur.md) · [Architekturentscheidungen](doc/adr.md)
 - [Abnahme-/Umsetzungsübersicht](doc/abnahme.md) · [Upload/Mobil/PWA-Roadmap](doc/upload-mobil-pwa.md) · [Änderungsprotokoll](CHANGELOG.md)
 - [Sicherheitsgrenzen](SECURITY.md) · [Mitwirken](CONTRIBUTING.md) · [Roadmap](ROADMAP.md)
 - [ADR 007–011](doc/adr/)
-- Transcoder: [Worker-Anleitung](doc/worker.md) · [Architektur](doc/architecture/distributed-transcoder.md) · [ADR-020 bis ADR-028](docs/ADR/README.md)
+- Transcoder: [Architektur](doc/architecture/distributed-transcoder.md) · [ADR-020 bis ADR-028](docs/ADR/README.md)
 
 ## Netzwerk- und Performanceanalyse
 
