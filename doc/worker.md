@@ -50,7 +50,14 @@ Jeder Heartbeat enthält gemessene Werte: CPU-Auslastung des Systems (Linux, Win
 (z. B. CPU und freier RAM unter macOS), erscheint als „n/v“, nie als 0. Fehlt ffmpeg, startet der Agent trotzdem, meldet „ffmpeg/ffprobe nicht gefunden“ und nimmt keine Aufträge an.
 Im Container zeigt Linux die Werte des Docker-Hosts (CPU/RAM), nicht die Container-Grenzen.
 
-### Einrichtung
+### Geführte Einrichtung (empfohlen)
+
+Die heruntergeladene Datei starten (Doppelklick oder `rvp-worker setup`), **ohne** Administrator- bzw. root-Rechte; mit erhöhten Rechten bricht die Einrichtung ab.
+Abgefragt werden Portal-Adresse, Worker-ID und Code (unsichtbar), ffmpeg-Download, Tray oder Hintergrundbetrieb, Autostart und Sofortstart.
+Alles liegt im Benutzerprofil: Windows `%LOCALAPPDATA%\rvp-worker\bin` und `HKCU\…\Run`; macOS LaunchAgent; Linux `~/.config/autostart` (Tray) oder `systemd --user`.
+Für das Tray die Datei „Tray/Menüleiste“ in denselben Ordner herunterladen. Entfernen: `rvp-worker setup --remove` (Abmelden: `unregister`).
+
+### Einrichtung von Hand
 
 1. Admin → *Videokonvertierung* → *Worker* → Worker anlegen. Der **einmalige Registrierungscode** wird nur dort einmal angezeigt.
 2. Auf dem Zielrechner: `rvp-worker register --portal https://… --worker-id <ID> --code <Code>`. Der Code wird atomar verbraucht; ein zweiter

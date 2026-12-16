@@ -12,6 +12,16 @@ using RetroVideoPortal.Transcoder;
 // Mit Befehl (rvp-worker register|run|...) arbeitet der Prozess als externer Worker.
 if (args.Length > 0) return await Cli.RunAsync(args);
 
+// Doppelklick bzw. Start ohne Angaben an einer Konsole: geführte Einrichtung. Container und Dienste haben keine interaktive Konsole.
+if (Environment.GetEnvironmentVariable("Worker__PortalUrl") is not { Length: > 0 } && !Console.IsInputRedirected && !Console.IsOutputRedirected
+    && Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") != "true")
+{
+    var code = await Cli.RunAsync(["setup"]);
+    Console.Write("Zum Schließen die Eingabetaste drücken.");
+    Console.ReadLine();
+    return code;
+}
+
 // Mit Portaladresse arbeitet der Prozess als Worker über die API; sonst wie bisher direkt am Storage.
 if (Environment.GetEnvironmentVariable("Worker__PortalUrl") is { Length: > 0 } portalUrl)
 {

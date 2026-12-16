@@ -12,6 +12,7 @@ public static class Cli
 {
     private const string Usage = """
         rvp-worker <Befehl>
+          setup [--portal … --worker-id …] [--remove]   Geführte Einrichtung im Benutzerkontext (Registrierung, ffmpeg, Tray, Autostart)
           register --portal <https-Adresse> --worker-id <ID> [--code <Code>] [--name <Name>] [--ffmpeg <Pfad>] [--ffprobe <Pfad>] [--work-dir <Pfad>]
                    Der Code kann auch über RVP_REGISTRATION_CODE oder die Eingabeaufforderung kommen (nicht im Shell-Verlauf).
           run [--notify]   Aufträge abholen und konvertieren; --notify meldet Ereignisse als Desktop-Benachrichtigung (Linux, macOS)
@@ -32,6 +33,7 @@ public static class Cli
             switch (args[0])
             {
                 case "version": Console.WriteLine($"rvp-worker {Version()} ({System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier})"); return 0;
+                case "setup": return await Setup.RunAsync(options, configPath, RegisterAsync);
                 case "register": return await RegisterAsync(options, configPath);
                 case "run": return await RunWorkerAsync(configPath, options.ContainsKey("notify"));
                 case "status": return await StatusAsync(configPath);

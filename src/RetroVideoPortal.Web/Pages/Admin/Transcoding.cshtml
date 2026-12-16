@@ -119,7 +119,7 @@
             <h2>Worker</h2>
             @if (Model.NewWorker is { } created)
             {
-                <div class="notice" role="alert"><strong>Registrierungscode – nur jetzt sichtbar.</strong> Gültig bis @created.ExpiresUtc.ToString("u"), einmal einlösbar, nur über HTTPS.<br />Worker-ID: <code>@created.WorkerId</code><br />Code: <code>@created.Code</code><br />Befehl auf dem Zielrechner: <code>rvp-worker register --portal @Model.PortalAddress --worker-id @created.WorkerId --code @created.Code</code>, danach <code>rvp-worker doctor</code> und <code>rvp-worker run</code>.</div>
+                <div class="notice" role="alert"><strong>Registrierungscode – nur jetzt sichtbar.</strong> Gültig bis @created.ExpiresUtc.ToString("u"), einmal einlösbar, nur über HTTPS.<br />Worker-ID: <code>@created.WorkerId</code><br />Code: <code>@created.Code</code><br />Befehl auf dem Zielrechner: <code>rvp-worker setup --portal @Model.PortalAddress --worker-id @created.WorkerId</code> (ohne Administratorrechte; der Code wird abgefragt, danach ffmpeg, Tray und Autostart).</div>
             }
             <div class="table-wrap"><table>
                 <thead><tr><th>Name</th><th>Art</th><th>Status</th><th>Plattform</th><th>Encoder</th><th>Benchmark</th><th>Betriebswerte (gemessen)</th><th>Letzter Kontakt</th><th>Aktion</th></tr></thead>

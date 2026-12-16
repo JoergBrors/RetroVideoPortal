@@ -1,5 +1,10 @@
 # Changelog
 
+## Unveröffentlicht — Geführte Agent-Installation
+
+- `rvp-worker setup` (auch per Doppelklick): Registrierung, ffmpeg, Tray oder Hintergrund, Autostart, Start; nur im Benutzerkontext, Abbruch bei erhöhten Rechten; `--remove` entfernt Programme und Autostart.
+- Geprüft: Autostart-Inhalte und Eingaben per Test. Nicht geprüft: der interaktive Ablauf selbst, macOS, Linux.
+
 ## Unveröffentlicht — Tray-Programm, Fernbefehle, mehr Status, QSV
 
 - Neu `rvp-worker-tray` (Avalonia): Infobereich/Menüleiste/Statusleiste mit Status im Kontextmenü; Autostart-Optionen in den Skripten; Benachrichtigungen unter Linux und macOS.
