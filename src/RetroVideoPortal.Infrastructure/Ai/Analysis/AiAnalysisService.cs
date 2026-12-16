@@ -14,14 +14,13 @@ public sealed record AiCostEstimate(decimal? Usd, long InputTokens, long OutputT
 /// Anbieterunabhängiger Ablauf: Extraktion anstoßen, Anbieter wählen, Budget reservieren, gebündelt senden, Ergebnis prüfen,
 /// aufräumen. Jeder Zustandswechsel läuft über ETag; eine unklare Übermittlung wird nie automatisch wiederholt.
 /// </summary>
-public sealed class AiAnalysisService(
+public sealed partial class AiAnalysisService(
     IDocumentStore<AiAnalysisJob> jobs, IDocumentStore<VideoAiState> states, IAnalysisFiles files, IPortalStore portal,
     TranscodeJobQueue queue, IEnumerable<IVideoAiProvider> providers, AiSettingsStore settings, AiPriceCatalog prices,
     AiBudget budget, TimeProvider time, ILogger<AiAnalysisService> logger)
 {
     private readonly IVideoAiProvider[] _providers = providers.ToArray();
     private readonly SemaphoreSlim _tick = new(1, 1);
-    private bool _recovered;
 
     public IReadOnlyList<IVideoAiProvider> Providers => _providers;
     public AiAnalysisSettings Settings => settings.Current;
@@ -207,6 +206,7 @@ public sealed class AiAnalysisService(
     {
         if (await jobs.GetAsync(jobId, ct) is not { Value.IsFinished: true } found) return;
         await files.DeleteAsync($"results/{jobId}.json", ct);
+        await ScrubResponsesAsync(jobId, ct);
         await jobs.DeleteAsync(jobId, ct);
     }
 
@@ -235,14 +235,8 @@ public sealed class AiAnalysisService(
         {
             if (_providers.OfType<AppleAgentProvider>().FirstOrDefault() is { } apple) await apple.RefreshAsync(ct);
             var all = await ListAsync(ct);
-            if (!_recovered)
-            {
-                // Ein Neustart mitten in der Übermittlung: unklar, ob der Anbieter angenommen hat.
-                foreach (var job in all.Where(j => j.State == AiJobState.Submitting))
-                    await UpdateAsync(job.JobId, j => j with { State = AiJobState.SubmissionUncertain, Error = "Übermittlung durch Neustart unterbrochen." }, ct);
-                _recovered = true;
-                all = await ListAsync(ct);
-            }
+            await ReconcileAsync(all, ct);
+            all = await ListAsync(ct);
             if (all.All(j => j.IsFinished)) return;
 
             foreach (var job in all.Where(j => !j.IsFinished))
@@ -369,6 +363,7 @@ public sealed class AiAnalysisService(
                 group.All(j => j.Stage == 0 && Now - (j.UpdatedUtc ?? j.CreatedUtc) < TimeSpan.FromSeconds(s.CollectionIntervalSeconds))) continue;
 
             var batch = new List<(AiAnalysisJob Job, IReadOnlyList<AiRequest> Requests)>();
+            long batchBytes = 0;
             foreach (var job in group.OrderBy(j => j.CreatedUtc).Take(s.MaxVideosPerBatch))
             {
                 // Freigabe unmittelbar vor dem Senden erneut prüfen; Modell darf sich nicht unbemerkt geändert haben.
@@ -380,22 +375,32 @@ public sealed class AiAnalysisService(
                 try
                 {
                     var (requests, estimate) = await BuildAsync(job, provider, ct);
+                    // Große Stapel werden geteilt; der Rest folgt im nächsten.
+                    var size = requests.Sum(r => r.Images.Sum(i => (long)i.Jpeg.Length));
+                    if (batch.Count > 0 && batchBytes + size > 100L * 1024 * 1024) break;
                     if (!await ReserveAsync(job, provider, estimate, ct)) continue;
+                    batchBytes += size;
                     batch.Add((job, requests));
                 }
                 catch (InvalidDataException e) { await FinishAsync(job, AiJobState.Failed, e.Message, 0, ct); }
             }
             if (batch.Count == 0) continue;
 
-            // Erst den Zustand sichern, dann senden.
+            // Erst Protokoll und Zustand sichern, dann senden.
+            var record = new AiBatch($"{Now:yyyyMMddHHmmss}-{Guid.NewGuid().ToString("N")[..8]}", provider.ProviderId, group.Key.Model, group.Key.Deployment, Now,
+                batch.Select(x => new AiBatchItem(x.Job.JobId, x.Job.VideoVersionId, x.Job.Stage, x.Requests.Select(r => r.Id).ToArray())).ToArray());
+            await SaveBatchAsync(record, ct);
             var claimed = new List<(AiAnalysisJob Job, IReadOnlyList<AiRequest> Requests)>();
             foreach (var item in batch)
                 if (await UpdateAsync(item.Job.JobId, j => j with { State = AiJobState.Submitting }, ct) is { State: AiJobState.Submitting }) claimed.Add(item);
-            if (claimed.Count == 0) continue;
+            if (claimed.Count == 0) { await files.DeleteAsync(BatchFile(record.Key), ct); continue; }
+            if (claimed.Count < batch.Count) await SaveBatchAsync(record = record with { Items = record.Items.Where(i => claimed.Any(c => c.Job.JobId == i.JobId)).ToArray() }, ct);
             var requestsToSend = claimed.SelectMany(x => x.Requests).ToArray();
             try
             {
                 var reference = await provider.SubmitAsync(requestsToSend, ct);
+                // Die Anbieter-ID zuerst, in einem Schreibvorgang: damit ist der Wiederanlauf möglich.
+                await SaveBatchAsync(record = record with { State = AiBatchPhase.Submitted, ProviderBatchId = reference.BatchId, ProviderFiles = reference.Files }, ct);
                 foreach (var (job, requests) in claimed)
                     await UpdateAsync(job.JobId, j => j with
                     {
@@ -409,6 +414,7 @@ public sealed class AiAnalysisService(
             }
             catch (AiNotSubmittedException e)
             {
+                await SaveBatchAsync(record with { State = AiBatchPhase.Rejected, CompletedUtc = Now }, ct);
                 foreach (var (job, _) in claimed)
                 {
                     if (e.Permanent || job.Attempt >= s.MaxRetries) { await FinishAsync(job, AiJobState.Failed, e.Message, 0, ct); continue; }
@@ -420,6 +426,8 @@ public sealed class AiAnalysisService(
             }
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
+                // Ist die ID schon protokolliert, hängt der nächste Durchlauf die Aufträge wieder an.
+                if (record.State == AiBatchPhase.Submitting) await SaveBatchAsync(record with { State = AiBatchPhase.Uncertain }, ct);
                 foreach (var (job, _) in claimed)
                     await UpdateAsync(job.JobId, j => j with { State = AiJobState.SubmissionUncertain, Error = "Unklar, ob der Anbieter angenommen hat; keine automatische Wiederholung." }, ct);
                 logger.LogWarning("AiAnalysis.SubmissionUncertain Provider {Provider} ErrorType {ErrorType}", provider.ProviderId, e.GetType().Name);
@@ -452,16 +460,36 @@ public sealed class AiAnalysisService(
     private async Task CollectAsync(CancellationToken ct)
     {
         var waiting = (await ListAsync(ct)).Where(j => j.State is AiJobState.BatchSubmitted or AiJobState.LocalProcessing).GroupBy(j => j.BatchId).ToArray();
+        if (waiting.Length == 0) return;
+        var records = await BatchesAsync(ct);
         foreach (var group in waiting)
         {
             if (group.All(j => j.NextAttemptUtc > Now) || Provider(group.First().ProviderId) is not { } provider) continue;
+            var record = records.FirstOrDefault(b => b.ProviderBatchId == group.Key && b.ProviderId == provider.ProviderId);
             var reference = new AiBatchReference(group.Key, group.First().BatchFiles);
             AiBatchStatus status;
-            try { status = await provider.GetStatusAsync(reference, ct); }
-            catch (Exception e) when (!ct.IsCancellationRequested)
+            // Schon abgeholte Antworten werden aus der Sicherung einsortiert, ohne den Anbieter erneut zu fragen.
+            if (record is not null && await files.ReadAsync(ResponseFile(record.Key), ct) is { } saved)
+                status = new(Enum.TryParse<AiBatchState>(record.ProviderState, out var s) ? s : AiBatchState.Completed,
+                    JsonSerializer.Deserialize<AiResponse[]>(saved, BatchJson)!, record.ProviderFiles);
+            else
             {
-                logger.LogWarning("AiAnalysis.PollFailed BatchId {BatchId} ErrorType {ErrorType}", group.Key, e.GetType().Name);
-                status = new(AiBatchState.Running, []);
+                try { status = await provider.GetStatusAsync(reference, ct); }
+                catch (Exception e) when (!ct.IsCancellationRequested)
+                {
+                    logger.LogWarning("AiAnalysis.PollFailed BatchId {BatchId} ErrorType {ErrorType}", group.Key, e.GetType().Name);
+                    status = new(AiBatchState.Running, []);
+                }
+                if (record is not null)
+                {
+                    record = record with { LastCheckedUtc = Now, ProviderState = status.State.ToString() };
+                    if (status.State != AiBatchState.Running)
+                    {
+                        await files.WriteAsync(ResponseFile(record.Key), JsonSerializer.Serialize(status.Responses, BatchJson), ct);
+                        record = record with { State = AiBatchPhase.ResultsReceived, ProviderFiles = status.Files.Length > 0 ? status.Files : record.ProviderFiles };
+                    }
+                    await SaveBatchAsync(record, ct);
+                }
             }
             if (status.State == AiBatchState.Running)
             {
@@ -476,6 +504,7 @@ public sealed class AiAnalysisService(
             foreach (var job in group) await ApplyAsync(job, provider, status, ct);
             var cleanup = new AiBatchReference(group.Key, status.Files.Length > 0 ? status.Files : reference.Files);
             await SafelyAsync(() => provider.CleanupAsync(cleanup, ct), "Cleanup", group.Key, ct);
+            if (record is not null) await SaveBatchAsync(record with { State = AiBatchPhase.Applied, CompletedUtc = Now }, ct);
         }
     }
 
