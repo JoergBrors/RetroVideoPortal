@@ -64,6 +64,8 @@ public sealed class TranscodePublisher(TranscodeJobQueue queue, BlobVideoStorage
         {
             await foreach (var blob in output.GetBlobsAsync(cancellationToken: ct))
                 if (blob.Properties.ContentLength > 0) found.Add(blob.Name);
+            // Einzelbilder werden nicht veröffentlicht: die KI-Analyse holt sie aus dem privaten Ausgabecontainer.
+            if (job.JobType == "frames") return found.Contains("manifest.json");
             if (job.JobType == "mp4")
             {
                 if (!found.Contains(MediaFormats.PlayableCopy)) return false;

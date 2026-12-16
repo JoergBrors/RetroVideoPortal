@@ -10,7 +10,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>rvp-worker</AssemblyName>
-    <Version>1.1.2</Version>
+    <Version>1.2.0</Version>
     <!-- Dieselbe Versionsangabe in Docker (ohne Git) und bei den Agenten; die Prüfsumme unterscheidet die Builds. -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <InvariantGlobalization>true</InvariantGlobalization>

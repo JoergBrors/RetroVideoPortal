@@ -166,7 +166,7 @@ public sealed class TranscodeJobQueue(IDocumentStore<TranscodeJob> store, TimePr
         if (await store.GetAsync(id, ct) is { } existing) return existing.Value;
         // Die schnelle MP4 geht vor: sie macht den Film erst abspielbar.
         var job = new TranscodeJob(id, videoVersionId, ownerId, sourceBlob, sourceETag, storageIdentity, time.GetUtcNow(),
-            Priority: jobType == "mp4" ? 1 : 0, ConfigurationSnapshot: configurationSnapshot, JobType: jobType, ConfigurationVersion: configurationVersion);
+            Priority: jobType == "mp4" ? 1 : jobType == "frames" ? -1 : 0, ConfigurationSnapshot: configurationSnapshot, JobType: jobType, ConfigurationVersion: configurationVersion);
         await store.AddAsync(id, job, ct);
         return job;
     }

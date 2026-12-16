@@ -1,0 +1,112 @@
+@page
+@using RetroVideoPortal.Core
+@model RetroVideoPortal.Web.Pages.Admin.AiModel
+@{
+    ViewData["Title"] = "KI-Videoanalyse";
+    var s = Model.Settings;
+    var used = Model.Ledger.Committed;
+}
+<h1>KI-Videoanalyse</h1>
+@if (TempData["AiAdmin"] is string message) { <p class="notice" role="status">@message</p> }
+
+<section class="box">
+    <h2>Übersicht</h2>
+    <p>@(s.Enabled ? "Aktiviert" : "Deaktiviert") · Strategie @s.Strategy · Cloud @(s.AllowCloudProcessing ? "erlaubt" : "nicht erlaubt") ·
+        Monat @Model.Ledger.Month: @Model.Ledger.Spent.Values.Sum().ToString("0.0000") USD berechnet, @Model.Ledger.Reserved.Values.Sum().ToString("0.0000") USD reserviert, Limit @s.MonthlyLimitUsd.ToString("0.00") USD</p>
+    @if (s.MonthlyLimitUsd > 0 && used >= s.MonthlyLimitUsd * s.WarningThresholdPercent / 100) { <p class="bad" role="alert">Warnschwelle des Monatsbudgets erreicht.</p> }
+    <p class="muted">Berechnete Kosten stammen aus Tokenverbrauch und Preiskatalog; maßgeblich ist allein die Abrechnung des Anbieters.</p>
+</section>
+
+<section class="box">
+    <h2>Provider</h2>
+    <div class="table-wrap"><table><thead><tr><th>Anbieter</th><th>Status</th><th>Modell / Ort</th><th>Fähigkeiten</th><th>Preis je 1 Mio. Tokens (ein/aus)</th><th>Aufträge</th><th></th></tr></thead><tbody>
+    @foreach (var row in Model.Providers)
+    {
+        var p = row.Provider;
+        <tr>
+            <td>@p.DisplayName</td>
+            <td>@(s.EnabledProviders.Contains(p.ProviderId) ? "aktiv" : "aus")<br />@(p.IsConfigured ? "konfiguriert" : "nicht verfügbar")</td>
+            <td>@p.Target.Model @p.Target.Deployment<br /><span class="muted">@p.Target.Region</span></td>
+            <td>@(row.Capabilities.SupportsBatchProcessing ? "Batch" : "") @(row.Capabilities.SupportsImageInput ? "· Bilder" : "· ohne direkte Bildeingabe") @(row.Capabilities.SupportsLocalProcessing ? "· lokal" : "· Cloud")<br /><span class="muted">bis @row.Capabilities.MaximumImagesPerRequest Bilder je Anfrage</span></td>
+            <td>@(p.Target.IsLocal ? "keine API-Kosten" : row.Price is { } price ? $"{price.InputPerMillion} / {price.OutputPerMillion} USD, geprüft {price.LastVerified:yyyy-MM-dd}" : "unbekannt")</td>
+            <td>@row.Active aktiv, @row.Waiting wartend</td>
+            <td><form method="post" asp-page-handler="Health"><input type="hidden" name="provider" value="@p.ProviderId" /><button type="submit">Verbindungstest (kostenfrei)</button></form></td>
+        </tr>
+    }
+    </tbody></table></div>
+    <p class="muted">Schlüssel und Endpunkte kommen nur aus der Umgebung bzw. dem Secret Store (siehe doc/AI-PROVIDERS.md), nie aus dieser Oberfläche.</p>
+</section>
+
+<section class="box">
+    <h2>Einstellungen</h2>
+    <form method="post" asp-page-handler="Settings">
+        <label><span><input type="checkbox" name="Enabled" value="true" checked="@s.Enabled" /> KI-Analyse aktivieren</span></label>
+        <fieldset><legend>Aktive Provider</legend>
+            @foreach (var row in Model.Providers) { <label><span><input type="checkbox" name="providers" value="@row.Provider.ProviderId" checked="@s.EnabledProviders.Contains(row.Provider.ProviderId)" /> @row.Provider.DisplayName</span></label> }
+        </fieldset>
+        <label>Strategie<select name="Strategy">@foreach (var v in Enum.GetValues<ProviderStrategy>()) { <option value="@v" selected="@(v == s.Strategy)">@v</option> }</select></label>
+        <label><span><input type="checkbox" name="AllowCloudProcessing" value="true" checked="@s.AllowCloudProcessing" /> Cloud-Verarbeitung erlauben (zusätzlich braucht jedes Video ein passendes Datenschutzprofil)</span></label>
+        <label><span><input type="checkbox" name="AllowCloudFallback" value="true" checked="@s.AllowCloudFallback" /> Cloud als Ersatz, wenn der lokale Anbieter fehlt</span></label>
+        <label><span><input type="checkbox" name="AutoAnalyze" value="true" checked="@s.AutoAnalyze" /> Neue Uploads automatisch analysieren</span></label>
+        <label>Sprache<select name="Language"><option value="de-DE" selected="@(s.Language == "de-DE")">Deutsch</option><option value="en-US" selected="@(s.Language == "en-US")">Englisch</option></select></label>
+        <label>Analyseprofil<select name="Profile">@foreach (var v in Enum.GetValues<AnalysisProfile>()) { <option value="@v" selected="@(v == s.Profile)">@v</option> }</select></label>
+        <div class="field-row">
+            <label>Höchstzahl Bilder<input type="number" name="MaxFrames" value="@s.MaxFrames" /></label>
+            <label>Längste Bildseite (px)<input type="number" name="MaxImageDimension" value="@s.MaxImageDimension" /></label>
+            <label>JPEG-Qualität<input type="number" name="JpegQuality" value="@s.JpegQuality" /></label>
+        </div>
+        <label><span><input type="checkbox" name="AllowFullDownload" value="true" checked="@s.AllowFullDownload" /> Worker darf die Quelle vollständig laden, wenn sie nicht im Cache liegt</span></label>
+        <div class="field-row">
+            <label>Leselimit ohne Volldownload (MB)<input type="number" name="MaxSourceMegabytes" value="@s.MaxSourceMegabytes" /></label>
+            <label>Monatslimit (USD)<input type="number" step="0.01" name="MonthlyLimitUsd" value="@s.MonthlyLimitUsd.ToString(System.Globalization.CultureInfo.InvariantCulture)" /></label>
+            <label>Limit je Video (USD)<input type="number" step="0.0001" name="PerVideoLimitUsd" value="@s.PerVideoLimitUsd.ToString(System.Globalization.CultureInfo.InvariantCulture)" /></label>
+        </div>
+        <label><span><input type="checkbox" name="AllowUnknownPricing" value="true" checked="@s.AllowUnknownPricing" /> Senden auch bei unbekanntem Preis (dann wird das Limit je Video reserviert)</span></label>
+        <div class="field-row">
+            <label>Warnschwelle (%)<input type="number" name="WarningThresholdPercent" value="@s.WarningThresholdPercent" /></label>
+            <label>Sammelzeit (s)<input type="number" name="CollectionIntervalSeconds" value="@s.CollectionIntervalSeconds" /></label>
+            <label>Videos je Batch<input type="number" name="MaxVideosPerBatch" value="@s.MaxVideosPerBatch" /></label>
+        </div>
+        <div class="field-row">
+            <label>Gleichzeitige Batches<input type="number" name="MaxConcurrentBatches" value="@s.MaxConcurrentBatches" /></label>
+            <label>Erste Statusabfrage (s)<input type="number" name="PollSeconds" value="@s.PollSeconds" /></label>
+            <label>Wiederholungen<input type="number" name="MaxRetries" value="@s.MaxRetries" /></label>
+            <label>Höchstalter (h)<input type="number" name="MaxJobAgeHours" value="@s.MaxJobAgeHours" /></label>
+            <label>Ausgabe-Tokens<input type="number" name="MaxOutputTokens" value="@s.MaxOutputTokens" /></label>
+        </div>
+        <button type="submit">Speichern</button>
+    </form>
+</section>
+
+<section class="box">
+    <h2>Preiskatalog</h2>
+    <form method="post" asp-page-handler="Prices">
+        <label>JSON (USD je 1 Mio. Tokens; fehlende Einträge gelten als unbekannt, nicht als kostenlos)<textarea name="json" rows="12">@Model.PriceJson</textarea></label>
+        <button type="submit">Katalog speichern</button>
+    </form>
+</section>
+
+<section class="box">
+    <h2>Aufträge, Historie und Vergleich</h2>
+    <p><a href="?handler=Export&amp;format=json">Export JSON</a> · <a href="?handler=Export&amp;format=csv">Export CSV</a></p>
+    <div class="table-wrap"><table><thead><tr><th>Angelegt</th><th>Anbieter / Modell</th><th>Status</th><th>Bilder</th><th>Gelesen / gesendet</th><th>Tokens</th><th>USD (Prognose / berechnet)</th><th>Bewertung</th><th>Aktion</th></tr></thead><tbody>
+    @foreach (var j in Model.Jobs.Take(100))
+    {
+        <tr>
+            <td>@j.CreatedUtc.ToString("u")</td><td>@j.ProviderId<br /><span class="muted">@j.Model</span></td>
+            <td>@j.State<br /><span class="muted">@j.Error</span></td><td>@j.FrameCount</td>
+            <td>@(j.Extraction is { } x ? $"{x.SourceBytesRead / 1048576.0:0.0} MB ({x.RangeRequestCount} Ranges)" : "—")<br />@((j.InputBytes / 1048576.0).ToString("0.0")) MB</td>
+            <td>@j.InputTokens / @j.OutputTokens</td><td>@j.EstimatedUsd.ToString("0.0000") / @j.CalculatedUsd.ToString("0.0000")</td>
+            <td><form method="post" asp-page-handler="Rate" class="inline"><input type="hidden" name="jobId" value="@j.JobId" /><select name="rating">@for (var r = 0; r <= 5; r++) { <option value="@r" selected="@(r == j.ManualRating)">@(r == 0 ? "—" : r.ToString())</option> }</select><button type="submit">OK</button></form></td>
+            <td>
+                @if (!j.IsFinished) { <form method="post" asp-page-handler="Cancel"><input type="hidden" name="jobId" value="@j.JobId" /><button type="submit">Abbrechen</button></form> }
+                @if (j.State is AiJobState.SubmissionUncertain or AiJobState.Failed)
+                {
+                    <form method="post" asp-page-handler="Resubmit" onsubmit="return confirm('Erneut senden? Wurde der erste Versand angenommen, entstehen doppelte Kosten.');"><input type="hidden" name="jobId" value="@j.JobId" /><button type="submit">Erneut senden</button></form>
+                }
+            </td>
+        </tr>
+    }
+    </tbody></table></div>
+    <p class="muted">Ein Vergleich entsteht, indem dasselbe Video nacheinander mit ausdrücklich gewählten Anbietern analysiert wird. Automatisierte Prüfungen nutzen nur den Mock-Anbieter.</p>
+</section>

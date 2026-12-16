@@ -63,6 +63,18 @@ services:
       RateLimiting__GeneralApi__WindowSeconds: ${RATE_LIMIT_GENERAL_API_WINDOW_SECONDS:-60}
       RateLimiting__AiDescription__PermitLimit: ${RATE_LIMIT_AI_DESCRIPTION_PERMIT_LIMIT:-6}
       RateLimiting__AiDescription__WindowSeconds: ${RATE_LIMIT_AI_DESCRIPTION_WINDOW_SECONDS:-60}
+      AiProviders__Gemini__ApiKey: ${GEMINI_API_KEY:-}
+      AiProviders__Gemini__Model: ${GEMINI_MODEL:-}
+      AiProviders__OpenAI__ApiKey: ${OPENAI_API_KEY:-}
+      AiProviders__OpenAI__Model: ${OPENAI_ANALYSIS_MODEL:-}
+      AiProviders__Azure__Endpoint: ${AZURE_AI_ENDPOINT:-}
+      AiProviders__Azure__Deployment: ${AZURE_AI_DEPLOYMENT:-}
+      AiProviders__Azure__Model: ${AZURE_AI_MODEL:-}
+      AiProviders__Azure__ApiKey: ${AZURE_AI_API_KEY:-}
+      AiProviders__Azure__UseEntra: ${AZURE_AI_USE_ENTRA:-false}
+      AiProviders__Azure__DeploymentType: ${AZURE_AI_DEPLOYMENT_TYPE:-GlobalBatch}
+      AiProviders__Azure__DataZone: ${AZURE_AI_DATA_ZONE:-}
+      AiProviders__Mock__Enabled: ${AI_MOCK_PROVIDER:-false}
       AiDescription__Enabled: ${AI_DESCRIPTION_ENABLED:-false}
       AiDescription__Endpoint: ${AI_DESCRIPTION_ENDPOINT:-http://host.docker.internal:11434}
       AiDescription__Model: ${AI_DESCRIPTION_MODEL:-gpt-5.6-luna}

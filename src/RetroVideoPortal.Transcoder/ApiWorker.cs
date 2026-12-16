@@ -82,7 +82,7 @@ public sealed partial class ApiWorker(Uri portal, IIdentityStore identities, str
         if (_problem is null)
         {
             loops.Add(ClaimLoopAsync(["mp4"], ct));
-            for (var slot = 0; slot < _maxJobs; slot++) loops.Add(ClaimLoopAsync(["hls", "mp4"], ct));
+            for (var slot = 0; slot < _maxJobs; slot++) loops.Add(ClaimLoopAsync(["hls", "mp4", "frames"], ct));
         }
         await Task.WhenAll(loops);
     }
@@ -181,6 +181,14 @@ public sealed partial class ApiWorker(Uri portal, IIdentityStore identities, str
             var options = new BlobClientOptions(BlobClientOptions.ServiceVersion.V2025_11_05);
             // Je Quellversion nur ein Download; die zweite Stufe eines WMV-Films nutzt die Datei weiter.
             var sourceUrl = new BlobClient(credentials.SourceUrl, options);
+            if (claim.JobType == "frames")
+            {
+                Volatile.Write(ref phase, "ExtractingFrames");
+                await ExtractFramesAsync(job, sourceUrl, new BlobContainerClient(credentials.OutputUrl, options), work.FullName, x => Volatile.Write(ref percent, x), limit.Token);
+                using (await ExpectAsync(await SendAsync($"{path}/complete", token, limit.Token))) { }
+                Activity.JobFinished(claim.JobId, true, $"Einzelbilder in {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds:F0} s.");
+                return;
+            }
             using var source = await _cache.AcquireAsync(SourceCache.Key(credentials.SourceUrl, job.SourceETag), MediaFormats.Extension(job.SourceBlob),
                 partial => sourceUrl.DownloadToAsync(partial, new BlobDownloadToOptions { Conditions = new BlobRequestConditions { IfMatch = new ETag($"\"{job.SourceETag}\"") } }, limit.Token), limit.Token);
             var downloaded = System.Diagnostics.Stopwatch.GetElapsedTime(started);
@@ -243,7 +251,7 @@ public sealed partial class ApiWorker(Uri portal, IIdentityStore identities, str
         catch (Exception e) when (!stopping.IsCancellationRequested)
         {
             // Defekte Dateien nicht wiederholen; Storage- und Netzfehler schon.
-            var retry = e is not (InvalidDataException or FormatException or IndexOutOfRangeException);
+            var retry = e is not (InvalidDataException or ReadLimitExceededException or FormatException or IndexOutOfRangeException);
             var error = e is RequestFailedException failed ? $"Storage{failed.Status}" : e.GetType().Name;
             Console.Error.WriteLine($"Job.Failed {claim.JobId} {error} {(e is InvalidDataException ? e.Message : "")}");
             Activity.JobFinished(claim.JobId, false, $"{claim.JobType}: {error}{(retry ? " (wird wiederholt)" : "")}");
@@ -256,6 +264,43 @@ public sealed partial class ApiWorker(Uri portal, IIdentityStore identities, str
             Interlocked.Decrement(ref _active);
             work.Delete(recursive: true);
         }
+    }
+
+    // Cache nutzen, sonst gezielt lesen; vollständig laden nur, wenn der Auftrag das ausdrücklich erlaubt.
+    private async Task ExtractFramesAsync(Instructions job, BlobClient blob, BlobContainerClient output, string work, Action<int> progress, CancellationToken ct)
+    {
+        var plan = JsonSerializer.Deserialize<FramePlan>(job.ConfigurationSnapshot)!;
+        var match = new BlobRequestConditions { IfMatch = new ETag($"\"{job.SourceETag}\"") };
+        var key = SourceCache.Key(blob.Uri, job.SourceETag);
+        var extension = MediaFormats.Extension(job.SourceBlob);
+        var folder = Path.Combine(work, "frames");
+        int Count(double seconds) => FrameCounts.For(seconds, plan.Profile, plan.MaxFrames);
+        FrameManifest manifest;
+        using (var cached = _cache.TryAcquire(key, extension)
+            ?? (plan.AllowFullDownload ? await _cache.AcquireAsync(key, extension, partial => blob.DownloadToAsync(partial, new BlobDownloadToOptions { Conditions = match }, ct), ct) : null))
+        {
+            if (cached is not null)
+            {
+                var size = new FileInfo(cached.Path).Length;
+                manifest = await FrameExtraction.RunAsync(cached.Path, plan, folder, size, Count, progress, ct);
+                if (!cached.WasCached) manifest = manifest with { Metrics = manifest.Metrics with { CacheHit = false } };
+                else manifest = manifest with { Metrics = manifest.Metrics with { SourceBytesRead = 0 } };
+            }
+            else
+            {
+                var length = (await blob.GetPropertiesAsync(match, ct)).Value.ContentLength;
+                await using var proxy = new RangeProxy(length, plan.MaxSourceBytes, plan.MaxRangeRequests, async (offset, count, token) =>
+                    (await blob.DownloadContentAsync(new BlobDownloadOptions { Range = new HttpRange(offset, count), Conditions = match }, token)).Value.Content.ToArray());
+                try { manifest = await FrameExtraction.RunAsync(proxy.Url, plan, folder, length, Count, progress, ct); }
+                catch (InvalidDataException) when (proxy.LimitExceeded) { throw new ReadLimitExceededException(); }
+                if (proxy.LimitExceeded) throw new ReadLimitExceededException();
+                manifest = manifest with { Metrics = manifest.Metrics with { CacheHit = false, SourceBytesRead = proxy.BytesRead, RangeRequestCount = proxy.Requests } };
+            }
+        }
+        foreach (var frame in manifest.Frames)
+            await output.GetBlobClient(frame.Blob).UploadAsync(Path.Combine(folder, frame.Blob), new BlobUploadOptions { HttpHeaders = new BlobHttpHeaders { ContentType = "image/jpeg" } }, ct);
+        // Das Manifest zuletzt: erst damit ist der Satz vollständig.
+        await output.GetBlobClient("manifest.json").UploadAsync(BinaryData.FromObjectAsJson(manifest), new BlobUploadOptions(), ct);
     }
 
     // Meldet unabhängig von FFmpeg und verlängert dabei die Lease; verliert der Worker sie, bricht er ab.

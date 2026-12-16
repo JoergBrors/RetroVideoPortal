@@ -76,7 +76,7 @@ public static class TranscodeStatusView
     public static Dictionary<string, TranscodeStatusInfo> ForVideos(IEnumerable<TranscodeJob> jobs, IEnumerable<WorkerRecord> workers, DateTimeOffset now)
     {
         var names = workers.ToDictionary(w => w.WorkerId, w => w.Name);
-        return jobs.Where(j => j.State is TranscodeJobState.Queued or TranscodeJobState.Assigned or TranscodeJobState.Running)
+        return jobs.Where(j => j.JobType != "frames" && j.State is TranscodeJobState.Queued or TranscodeJobState.Assigned or TranscodeJobState.Running)
             .GroupBy(j => j.SourceBlob)
             .ToDictionary(g => g.Key, g => Describe(g.OrderByDescending(j => j.CreatedUtc).First(),
                 names.GetValueOrDefault(g.OrderByDescending(j => j.CreatedUtc).First().AssignedWorkerId, ""), now), StringComparer.Ordinal);

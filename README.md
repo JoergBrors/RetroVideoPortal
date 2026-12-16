@@ -1,4 +1,4 @@
-# retroVideoPortal 0.1.0
+# retroVideoPortal 0.2.0
 
 Lokales Webportal zum privaten Speichern und Teilen von Videos (MP4 und WMV) mit automatischer Konvertierung in adaptives Streaming. Die App verwendet ASP.NET Core 10 LTS, ASP.NET Core Identity, SQLite, Azure Blob/Table Storage (lokal Azurite) und Mailpit. Die Weboberfläche lehnt sich an den bereitgestellten Retro-Portalentwurf an. Der ursprüngliche HTML-Klickdummy liegt unter [`doc/prototype/legacy-demo.html`](doc/prototype/legacy-demo.html).
 
@@ -33,6 +33,10 @@ Stoppen: `docker compose down`. Die Daten bleiben in den Docker-Volumes. Vollst�
 - Adminseite *Videokonvertierung*: Betriebsart, Profile, Qualitätsstufen, Worker mit Betriebswerten und festen Fernbefehlen, Warteschlange, Speicher, Monitoring, Diagnose.
 - Persistente SQLite-/Azurite-/Mailpit-Volumes, `/health`, Bereinigung abgelaufener Uploads und rollenbasierte Seiten.
 
+## KI-Videoanalyse (optional, standardmäßig aus)
+
+Vorschläge für Titel, Beschreibung, Schlagwörter und Szenen aus ausgewählten Einzelbildern über Gemini, OpenAI, Azure AI Foundry oder einen macOS-Agenten. Das Video selbst wird an keinen Anbieter gesendet. Einstieg: [KI-Videoanalyse](doc/AI-VIDEO-ANALYSIS.md) · [Release 0.2.0](doc/RELEASE-0.2.0.md).
+
 ## Tests und lokale Entwicklung
 
 ```powershell
@@ -66,7 +70,8 @@ Die MP4-Grenzen, Benutzerquote (Standard 10 GiB je Benutzer) und parallelen Bloc
 - [Anforderungen](doc/anforderungen.md) · [GUI und Screens](doc/gui.md) · [Architekturüberblick](doc/architektur.md) · [Architekturentscheidungen](doc/adr.md)
 - [Abnahme-/Umsetzungsübersicht](doc/abnahme.md) · [Upload/Mobil/PWA-Roadmap](doc/upload-mobil-pwa.md) · [Änderungsprotokoll](CHANGELOG.md)
 - [Sicherheitsgrenzen](SECURITY.md) · [Mitwirken](CONTRIBUTING.md) · [Roadmap](ROADMAP.md)
-- [ADR 007–011](doc/adr/)
+- [ADR 007–011 und KI-ADRs](doc/adr/)
+- KI-Analyse: [Überblick](doc/AI-VIDEO-ANALYSIS.md) · [Architektur](doc/AI-ARCHITECTURE.md) · [Anbieter](doc/AI-PROVIDERS.md) · [Bildextraktion](doc/AI-FRAME-EXTRACTION.md) · [Bündelung](doc/AI-BATCH-PROCESSING.md) · [Kosten](doc/AI-COST-MANAGEMENT.md) · [Datenschutz](doc/AI-PRIVACY.md) · [Sicherheit](doc/AI-SECURITY.md) · [Messwerte](doc/AI-BENCHMARKS.md) · [Fehlersuche](doc/AI-TROUBLESHOOTING.md)
 - Transcoder: [Architektur](doc/architecture/distributed-transcoder.md) · [ADR-020 bis ADR-028](docs/ADR/README.md)
 
 ## Netzwerk- und Performanceanalyse

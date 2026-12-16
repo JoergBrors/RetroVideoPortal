@@ -15,6 +15,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using RetroVideoPortal.Core;
 using RetroVideoPortal.Infrastructure.Ai;
+using RetroVideoPortal.Infrastructure.Ai.Analysis;
 using RetroVideoPortal.Infrastructure.Email;
 using RetroVideoPortal.Infrastructure.Persistence;
 using RetroVideoPortal.Infrastructure.Security;
@@ -170,6 +171,7 @@ builder.Services.AddSingleton(sp => new DescriptionBatchService(sp.GetRequiredSe
     sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AiDescriptionSettings>>(), Path.Combine(dataDirectory, "ai-batch"),
     sp.GetRequiredService<ILogger<DescriptionBatchService>>()));
 builder.Services.AddHostedService<DescriptionBatchWorker>();
+builder.AddVideoAnalysis(dataDirectory, workerApiEnabled);
 builder.Services.AddRazorPages(options =>
 {
     options.Conventions.AuthorizeFolder("/Admin", "Administrator");
@@ -316,7 +318,11 @@ app.MapHealthChecks("/health", new HealthCheckOptions
     }
 });
 app.MapRazorPages();
-if (workerApiEnabled) app.MapWorkerApi(allowHttp: app.Environment.IsDevelopment());
+if (workerApiEnabled)
+{
+    app.MapWorkerApi(allowHttp: app.Environment.IsDevelopment());
+    app.MapAiAgentApi(allowHttp: app.Environment.IsDevelopment());
+}
 
 // Gemeinsame Uploader-API: Uploader-Rolle, aktiver Benutzer und (für schreibende Methoden)
 // CSRF-Prüfung gelten einheitlich für alle Endpunkte der Gruppen. Rate-Limit-Policies bleiben
@@ -456,7 +462,12 @@ uploadApi.MapPost("/{id}/complete", async (string id, HttpContext http, UploadCo
 {
     app.Logger.LogInformation("Upload.FinalizeRequested UploadId {UploadId} CorrelationId {CorrelationId}", id, http.TraceIdentifier);
     app.Logger.LogInformation("Upload.TransferCompleted UploadId {UploadId} Source {Source}", id, "ClientCommitReported");
-    try { return Results.Ok(await uploads.CompleteAsync(OwnerId(http), id, ct)); }
+    try
+    {
+        var completed = await uploads.CompleteAsync(OwnerId(http), id, ct);
+        await http.RequestServices.GetRequiredService<AiAutoStart>().AfterUploadAsync(OwnerId(http), id, ct);
+        return Results.Ok(completed);
+    }
     catch (UploadVerificationInProgressException e)
     {
         var state = await uploads.GetProgressAsync(OwnerId(http), id, ct);

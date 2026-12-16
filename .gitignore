@@ -15,3 +15,6 @@ __queuestorage__/
 __tablestorage__/
 artifacts/
 docker-compose.override.yml
+
+# Swift-Build
+apple-agent/.build/

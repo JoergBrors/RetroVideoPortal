@@ -77,7 +77,7 @@ public static class WorkerApi
             // Bei lokalem Storage braucht ein externer Worker eine von außen erreichbare Adresse; ohne sie bekäme er Aufträge, die er nie bearbeiten kann.
             if (!worker.IsLocal && WorkerStorage.Identity(config) == "local" && TranscodePublisher.TransferEndpoint(config, settings.Current) is null) return Results.NoContent();
             var now = TimeProvider.System.GetUtcNow();
-            var online = (await registry.ListAsync(ct)).Where(w => TranscodeStatistics.IsOnline(w, now) && !w.Draining).ToList();
+            var online = (await registry.ListAsync(ct)).Where(w => TranscodeStatistics.IsOnline(w, now) && !w.Draining && w.Platform != RetroVideoPortal.Infrastructure.Ai.Analysis.AppleAgentProvider.Platform).ToList();
             var strategy = settings.Current.Strategy;
             var job = await queue.ClaimAsync(worker.WorkerId, WorkerStorage.Identity(config), ct, request?.JobTypes,
                 candidate => Scheduling.MayClaim(strategy, worker, online, candidate, now));
