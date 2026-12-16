@@ -1,4 +1,5 @@
 using Azure.Data.Tables;
+using Microsoft.AspNetCore.DataProtection;
 using RetroVideoPortal.Core;
 using RetroVideoPortal.Infrastructure.Ai.Analysis;
 using RetroVideoPortal.Infrastructure.Security;
@@ -42,9 +43,11 @@ public static class VideoAnalysisWeb
 
         // Feste Ziele, keine Weiterleitungen: Schlüssel und Bilder gehen nirgendwo anders hin.
         HttpClient Client() => new(new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5) }) { Timeout = TimeSpan.FromMinutes(5) };
-        services.AddSingleton<IVideoAiProvider>(sp => new GeminiBatchProvider(Client(), configuration));
-        services.AddSingleton<IVideoAiProvider>(sp => new OpenAiBatchProvider(Client(), configuration));
-        services.AddSingleton<IVideoAiProvider>(sp => new AzureFoundryBatchProvider(Client(), configuration, () => sp.GetRequiredService<AzureStorageIdentityService>().CreateCredential()));
+        services.AddSingleton(sp => new AiProviderConfiguration(configuration, Path.Combine(dataDirectory, "ai-providers.json"), sp.GetRequiredService<IDataProtectionProvider>()));
+        static IConfiguration Effective(IServiceProvider sp) => sp.GetRequiredService<AiProviderConfiguration>().Configuration;
+        services.AddSingleton<IVideoAiProvider>(sp => new GeminiBatchProvider(Client(), Effective(sp)));
+        services.AddSingleton<IVideoAiProvider>(sp => new OpenAiBatchProvider(Client(), Effective(sp)));
+        services.AddSingleton<IVideoAiProvider>(sp => new AzureFoundryBatchProvider(Client(), Effective(sp), () => sp.GetRequiredService<AzureStorageIdentityService>().CreateCredential()));
         services.AddSingleton<AppleAgentProvider>();
         services.AddSingleton<IVideoAiProvider>(sp => sp.GetRequiredService<AppleAgentProvider>());
         if (configuration.GetValue("AiProviders:Mock:Enabled", false)) services.AddSingleton<IVideoAiProvider>(new MockAiProvider());

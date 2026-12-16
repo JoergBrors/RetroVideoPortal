@@ -9,8 +9,9 @@ namespace RetroVideoPortal.Web.Pages.Admin;
 
 public sealed record ProviderRow(IVideoAiProvider Provider, AiProviderCapabilities Capabilities, AiPrice? Price, int Active, int Waiting);
 
-public sealed class AiModel(AiAnalysisService analysis, AiSettingsStore settings, AiPriceCatalog prices, AiBudget budget) : PageModel
+public sealed class AiModel(AiAnalysisService analysis, AiSettingsStore settings, AiPriceCatalog prices, AiBudget budget, AiProviderConfiguration providerConfiguration) : PageModel
 {
+    public AiProviderConfiguration ProviderConfiguration => providerConfiguration;
     public AiAnalysisSettings Settings => settings.Current;
     public IReadOnlyList<ProviderRow> Providers { get; private set; } = [];
     public IReadOnlyList<AiAnalysisJob> Jobs { get; private set; } = [];
@@ -37,6 +38,19 @@ public sealed class AiModel(AiAnalysisService analysis, AiSettingsStore settings
     public IActionResult OnPostSettings([FromForm] AiAnalysisSettings input, [FromForm] string[] providers)
     {
         try { settings.Save(input with { EnabledProviders = providers, QualityRanking = settings.Current.QualityRanking }); TempData["AiAdmin"] = "Gespeichert."; }
+        catch (InvalidDataException e) { TempData["AiAdmin"] = e.Message; }
+        return RedirectToPage();
+    }
+
+    /// <summary>Der Schlüssel wird nur entgegengenommen, nie zurückgegeben.</summary>
+    public IActionResult OnPostProvider(string provider, string? apiKey, bool removeKey)
+    {
+        try
+        {
+            var fields = AiProviderConfiguration.Fields.GetValueOrDefault(provider ?? "") ?? [];
+            providerConfiguration.Save(provider ?? "", fields.ToDictionary(f => f, f => (string?)Request.Form[f].ToString()), apiKey, removeKey);
+            TempData["AiAdmin"] = "Anbieter gespeichert. Bei neuem Modell bitte den Preiskatalog ergänzen.";
+        }
         catch (InvalidDataException e) { TempData["AiAdmin"] = e.Message; }
         return RedirectToPage();
     }

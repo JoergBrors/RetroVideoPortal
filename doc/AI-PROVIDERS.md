@@ -1,6 +1,6 @@
 # Anbieter
 
-Schlüssel stehen in Umgebungsvariablen (`.env`, nie in Git) und erreichen weder Browser noch Worker.
+Modell, Azure-Ziel und API-Schlüssel lassen sich auf der Adminseite unter *Modelle und Schlüssel* pflegen oder über Umgebungsvariablen (`.env`, nie in Git) setzen. Werte aus der Oberfläche haben Vorrang und gelten ohne Neustart. Schlüssel werden nur entgegengenommen, verschlüsselt in `ai-providers.json` auf dem Datenvolume gespeichert und nie wieder angezeigt; sie erreichen keinen Worker. Wird der Azure-Endpoint geändert, muss der Schlüssel neu eingegeben werden.
 
 | Anbieter | ID | Ausführung | Details |
 | --- | --- | --- | --- |

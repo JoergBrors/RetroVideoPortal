@@ -34,7 +34,38 @@
         </tr>
     }
     </tbody></table></div>
-    <p class="muted">Schlüssel und Endpunkte kommen nur aus der Umgebung bzw. dem Secret Store (siehe doc/AI-PROVIDERS.md), nie aus dieser Oberfläche.</p>
+</section>
+
+<section class="box">
+    <h2>Modelle und Schlüssel</h2>
+    <p class="muted">Gespeicherte Werte haben Vorrang vor der Umgebung; ein leeres Feld nutzt Umgebung bzw. Vorgabe. Schlüssel werden verschlüsselt auf dem Server gespeichert und nicht wieder angezeigt.</p>
+    @{ var pc = Model.ProviderConfiguration; }
+    @foreach (var row in Model.Providers.Where(r => RetroVideoPortal.Web.AiProviderConfiguration.Fields.ContainsKey(r.Provider.ProviderId)))
+    {
+        var id = row.Provider.ProviderId;
+        <form method="post" asp-page-handler="Provider" autocomplete="off">
+            <input type="hidden" name="provider" value="@id" />
+            <fieldset><legend>@row.Provider.DisplayName</legend>
+                @if (id == "azure")
+                {
+                    <label>Endpoint<input type="url" name="Endpoint" value="@pc.Stored(id, "Endpoint")" placeholder="@(pc.Effective(id, "Endpoint") is { Length: > 0 } e ? e : "https://<resource>.openai.azure.com/")" /></label>
+                    <label>Deployment<input name="Deployment" value="@pc.Stored(id, "Deployment")" placeholder="@pc.Effective(id, "Deployment")" /></label>
+                }
+                <label>Modell<input name="Model" value="@pc.Stored(id, "Model")" placeholder="@row.Provider.Target.Model" /></label>
+                @if (id == "azure")
+                {
+                    <div class="field-row">
+                        <label>Anmeldung<select name="UseEntra"><option value="">Vorgabe</option><option value="false" selected="@(pc.Stored(id, "UseEntra") == "false")">API-Schlüssel</option><option value="true" selected="@(pc.Stored(id, "UseEntra") == "true")">Entra ID</option></select></label>
+                        <label>Deployment-Typ<select name="DeploymentType"><option value="">Vorgabe</option>@foreach (var t in new[] { "GlobalBatch", "DataZoneBatch" }) { <option value="@t" selected="@(pc.Stored(id, "DeploymentType") == t)">@t</option> }</select></label>
+                        <label>Data Zone<select name="DataZone"><option value="">Vorgabe</option>@foreach (var z in new[] { "EU", "US" }) { <option value="@z" selected="@(pc.Stored(id, "DataZone") == z)">@z</option> }</select></label>
+                    </div>
+                }
+                <label>API-Schlüssel (@pc.KeySource(id))<input type="password" name="apiKey" autocomplete="new-password" placeholder="leer lassen = unverändert" /></label>
+                <label><span><input type="checkbox" name="removeKey" value="true" /> gespeicherten Schlüssel löschen</span></label>
+                <button type="submit">@row.Provider.DisplayName speichern</button>
+            </fieldset>
+        </form>
+    }
 </section>
 
 <section class="box">
