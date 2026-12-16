@@ -55,7 +55,7 @@ Im Container zeigt Linux die Werte des Docker-Hosts (CPU/RAM), nicht die Contain
 Die heruntergeladene Datei starten (Doppelklick oder `rvp-worker setup`), **ohne** Administrator- bzw. root-Rechte; mit erhöhten Rechten bricht die Einrichtung ab.
 Abgefragt werden Portal-Adresse, Worker-ID und Code (unsichtbar), ffmpeg-Download, Tray oder Hintergrundbetrieb, Autostart und Sofortstart.
 Alles liegt im Benutzerprofil: Windows `%LOCALAPPDATA%\rvp-worker\bin` und `HKCU\…\Run`; macOS LaunchAgent; Linux `~/.config/autostart` (Tray) oder `systemd --user`.
-Für das Tray die Datei „Tray/Menüleiste“ in denselben Ordner herunterladen. Entfernen: `rvp-worker setup --remove` (Abmelden: `unregister`).
+Ein Download je System genügt: Das Tray ist in der Agent-Datei enthalten und wird bei der Einrichtung entpackt. Die Einrichtung installiert Kommandozeile und Tray und macht `rvp-worker` für den Benutzer aufrufbar (Windows: Benutzer-PATH, sonst Link in `~/.local/bin`). Entfernen: `rvp-worker setup --remove` (Abmelden: `unregister`).
 
 ### Einrichtung von Hand
 

@@ -28,6 +28,16 @@ public sealed class SetupTests
     }
 
     [Fact]
+    public void UserPathKeepsForeignEntries()
+    {
+        const string path = "%USERPROFILE%\\tools;C:\\x;";
+        var added = CommandLine.Edit(path, "C:\\rvp\\bin", add: true);
+        Assert.Equal("%USERPROFILE%\\tools;C:\\x;C:\\rvp\\bin", added);
+        Assert.Equal(added, CommandLine.Edit(added, "C:\\RVP\\bin\\", add: true).Replace("C:\\RVP\\bin\\", "C:\\rvp\\bin"));
+        Assert.Equal("%USERPROFILE%\\tools;C:\\x", CommandLine.Edit(added, "C:\\rvp\\bin", add: false));
+    }
+
+    [Fact]
     public void TrayIsFoundUnderItsDownloadName()
     {
         var directory = Directory.CreateTempSubdirectory("setup-").FullName;

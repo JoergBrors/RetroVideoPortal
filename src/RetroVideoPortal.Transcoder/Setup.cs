@@ -103,6 +103,9 @@ public static class Setup
         var program = Install(mode, paths.BinDirectory);
         if (program is null) return 1;
 
+        if (Ask("Den Befehl rvp-worker in der Kommandozeile dieses Benutzers verfügbar machen?", true))
+            CommandLine.Add(paths.BinDirectory);
+
         var autostart = Ask("Bei jeder Anmeldung automatisch starten?", true);
         Unregister();   // höchstens ein Autostart-Eintrag
         if (autostart) Register(mode, program);
@@ -123,18 +126,30 @@ public static class Setup
         // Die Kommandozeile wird immer mit installiert (doctor, status, tools).
         var cli = Path.Combine(directory, "rvp-worker" + suffix);
         Copy(running, cli);
-        if (mode == AgentMode.Background) return cli;
-
+        var target = Path.Combine(directory, "rvp-worker-tray" + suffix);
+        // Paket: das Tray ist in dieser Datei enthalten. Ohne Einbettung (eigener Build) wird es daneben gesucht.
+        using (var embedded = typeof(Setup).Assembly.GetManifestResourceStream("rvp-worker-tray"))
+            if (embedded is not null)
+            {
+                try
+                {
+                    using var file = File.Create(target);
+                    embedded.CopyTo(file);
+                }
+                catch (IOException) { throw new IOException($"{target} ist in Benutzung. Das Tray beenden und erneut versuchen."); }
+                if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                return mode == AgentMode.Tray ? target : cli;
+            }
         var tray = FindTray(Path.GetDirectoryName(running)!, suffix);
+        if (tray is null && mode == AgentMode.Background) return cli;
         while (tray is null)
         {
             var path = Prompt("Tray-Datei nicht gefunden. Im Portal „Tray/Menüleiste“ herunterladen und Pfad angeben (leer = abbrechen)").Trim('"');
             if (path.Length == 0) return null;
             if (File.Exists(path)) tray = path; else Console.WriteLine("Datei nicht gefunden.");
         }
-        var target = Path.Combine(directory, "rvp-worker-tray" + suffix);
         Copy(tray, target);
-        return target;
+        return mode == AgentMode.Tray ? target : cli;
     }
 
     /// <summary>Sucht neben dem laufenden Programm, auch unter dem Downloadnamen (rvp-worker-tray-win-x64.exe, "… (1).exe").</summary>
@@ -190,6 +205,7 @@ public static class Setup
     {
         if (!Ask("Autostart und installierte Programme dieses Benutzers entfernen?", false)) return 0;
         Unregister();
+        CommandLine.Remove(InstallPaths.For(AgentMode.Tray).BinDirectory);
         var directory = InstallPaths.For(AgentMode.Tray).BinDirectory;
         foreach (var file in Directory.Exists(directory) ? Directory.GetFiles(directory, "rvp-worker*") : [])
             try { File.Delete(file); }

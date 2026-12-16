@@ -1,5 +1,13 @@
 # Changelog
 
+## Unveröffentlicht — Kommandozeile im Benutzer-PATH
+
+- `setup` installiert immer beide Programme und macht `rvp-worker` für den Benutzer aufrufbar; `--remove` nimmt den Eintrag zurück.
+
+## Unveröffentlicht — Ein Paket je System
+
+- Das Tray-Programm ist in die Agent-Datei eingebettet und wird von `setup` entpackt; die Veröffentlichung komprimiert die Einzeldatei.
+
 ## Unveröffentlicht — Geführte Agent-Installation
 
 - `rvp-worker setup` (auch per Doppelklick): Registrierung, ffmpeg, Tray oder Hintergrund, Autostart, Start; nur im Benutzerkontext, Abbruch bei erhöhten Rechten; `--remove` entfernt Programme und Autostart.

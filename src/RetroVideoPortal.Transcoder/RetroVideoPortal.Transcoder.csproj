@@ -3,6 +3,10 @@
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
     <ProjectReference Include="..\RetroVideoPortal.Infrastructure\RetroVideoPortal.Infrastructure.csproj" />
   </ItemGroup>
+  <!-- Die Veröffentlichungsskripte betten das zuvor gebaute Tray-Programm ein, damit ein einziger Download genügt. -->
+  <ItemGroup Condition="'$(EmbedTray)' != ''">
+    <EmbeddedResource Include="$(EmbedTray)" LogicalName="rvp-worker-tray" />
+  </ItemGroup>
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>rvp-worker</AssemblyName>
