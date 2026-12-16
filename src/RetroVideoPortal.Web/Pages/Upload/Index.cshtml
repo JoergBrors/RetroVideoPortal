@@ -5,7 +5,7 @@
 }
 <h1>Video-Upload</h1>
 <p>Fertige MP4-Datei auswählen. Die Übertragung geht blockweise direkt in den privaten Storage; Server und Browser laden nicht die ganze Datei in den Arbeitsspeicher.</p>
-<p class="notice">MP4-Container ist erforderlich. MOV/QuickTime wird abgelehnt. Keine feste Dateigrößengrenze; maßgeblich ist das verfügbare Benutzer-Speicherkontingent (Standard: @Model.UserQuotaText einschließlich bereits gespeicherter Videos und aktiver Uploads). Keine automatische Videokonvertierung.</p>
+<p class="notice">MP4-Container ist erforderlich. MOV/QuickTime wird abgelehnt. Keine feste Dateigrößengrenze; maßgeblich ist das verfügbare Benutzer-Speicherkontingent (Standard: @Model.UserQuotaText einschließlich bereits gespeicherter Videos und aktiver Uploads).</p>
 @if (Model.IsEntraStorage)
 {
     <p class="notice">Azure-Upload: Der Browser lädt direkt zum Blob Storage hoch. Die Blob-CORS-Konfiguration muss exakt die Adresse dieser Seite erlauben. Die Adresse dieser Sitzung ist <strong id="uploadOrigin">wird ermittelt …</strong>; `localhost` und `127.0.0.1` sind unterschiedliche Origins. Erlaubte Methoden: GET, HEAD, PUT, OPTIONS; erlaubte Header müssen mindestens `content-type` und `x-ms-version` umfassen.</p>
