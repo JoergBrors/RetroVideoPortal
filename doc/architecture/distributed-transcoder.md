@@ -102,7 +102,7 @@ Offen: Die Anzeige wurde nicht gegen einen laufenden Stack geprüft; die Statusa
 
 ## P8: Abschluss
 
-Dokumentation (`doc/worker.md`), ADR-020 bis ADR-028 und README. Es gibt keine Veröffentlichung, kein Azure-Deployment und kein Zusammenführen nach `main`.
+Dokumentation (`doc/worker.md`), ADR-020 bis ADR-028 und README. Es gibt keine Veröffentlichung und kein Azure-Deployment. Nach `main` zusammengeführt wurde am 2026-12-16 auf ausdrücklichen Wunsch.
 
 ## Entscheidungen
 
