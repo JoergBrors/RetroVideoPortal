@@ -228,6 +228,15 @@ public sealed partial class AiAnalysisService(
 
     // ---------- Ablauf ----------
 
+    private volatile bool _sendNow;
+
+    /// <summary>Überspringt einmalig die Sammelzeit. Freigaben, Budget, Wiederholabstände und Batch-Grenze gelten weiter.</summary>
+    public Task SendNowAsync(CancellationToken ct)
+    {
+        _sendNow = true;
+        return TickAsync(ct);
+    }
+
     public async Task TickAsync(CancellationToken ct)
     {
         await _tick.WaitAsync(ct);
@@ -250,6 +259,7 @@ public sealed partial class AiAnalysisService(
             if (!settings.Current.Enabled) return;
             foreach (var job in (await ListAsync(ct)).Where(j => !j.IsFinished && !j.DataSent)) await PrepareAsync(job, ct);
             await SubmitAsync(ct);
+            _sendNow = false;
         }
         finally { _tick.Release(); }
     }
@@ -359,7 +369,7 @@ public sealed partial class AiAnalysisService(
             if (running >= s.MaxConcurrentBatches) return;
             if (Provider(group.Key.ProviderId) is not { IsConfigured: true } provider || !s.EnabledProviders.Contains(provider.ProviderId)) continue;
             // Cloud-Aufträge eine Weile sammeln; lokale und Folgestufen sofort.
-            if (!provider.Target.IsLocal && group.Count() < s.MaxVideosPerBatch &&
+            if (!_sendNow && !provider.Target.IsLocal && group.Count() < s.MaxVideosPerBatch &&
                 group.All(j => j.Stage == 0 && Now - (j.UpdatedUtc ?? j.CreatedUtc) < TimeSpan.FromSeconds(s.CollectionIntervalSeconds))) continue;
 
             var batch = new List<(AiAnalysisJob Job, IReadOnlyList<AiRequest> Requests)>();

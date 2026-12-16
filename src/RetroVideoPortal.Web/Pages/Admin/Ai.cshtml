@@ -121,11 +121,15 @@
 <section class="box">
     <h2>Aufträge, Historie und Vergleich</h2>
     <p><a href="?handler=Export&amp;format=json">Export JSON</a> · <a href="?handler=Export&amp;format=csv">Export CSV</a></p>
-    <div class="table-wrap"><table><thead><tr><th>Angelegt</th><th>Anbieter / Modell</th><th>Status</th><th>Bilder</th><th>Gelesen / gesendet</th><th>Tokens</th><th>USD (Prognose / berechnet)</th><th>Bewertung</th><th>Aktion</th></tr></thead><tbody>
+    <div class="table-wrap"><table><thead><tr><th>Angelegt</th><th>Video</th><th>Anbieter / Modell</th><th>Status</th><th>Bilder</th><th>Gelesen / gesendet</th><th>Tokens</th><th>USD (Prognose / berechnet)</th><th>Bewertung</th><th>Aktion</th></tr></thead><tbody>
     @foreach (var j in Model.Jobs.Take(100))
     {
         <tr>
-            <td>@j.CreatedUtc.ToString("u")</td><td>@j.ProviderId<br /><span class="muted">@j.Model</span></td>
+            <td>@j.CreatedUtc.ToString("u")</td>
+            <td>@(Model.Videos.GetValueOrDefault(j.VideoVersionId)?.Title ?? "(gelöscht)")
+                @if (Model.Videos.GetValueOrDefault(j.VideoVersionId) is not null && Model.IsOwn(j.OwnerId)) { <br /><a asp-page="/Videos/Ai" asp-route-id="@j.VideoVersionId" asp-route-job="@j.JobId">Analyse öffnen</a> }
+                @if (j.ResultBlob.Length > 0) { <br /><a asp-page="/Admin/AiBatches" asp-page-handler="Result" asp-route-jobId="@j.JobId">Ergebnis-JSON</a> }</td>
+            <td>@j.ProviderId<br /><span class="muted">@j.Model</span></td>
             <td>@j.State<br /><span class="muted">@j.Error</span></td><td>@j.FrameCount</td>
             <td>@(j.Extraction is { } x ? $"{x.SourceBytesRead / 1048576.0:0.0} MB ({x.RangeRequestCount} Ranges)" : "—")<br />@((j.InputBytes / 1048576.0).ToString("0.0")) MB</td>
             <td>@j.InputTokens / @j.OutputTokens</td><td>@j.EstimatedUsd.ToString("0.0000") / @j.CalculatedUsd.ToString("0.0000")</td>

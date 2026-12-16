@@ -19,9 +19,13 @@
         <div class="table-wrap"><table><thead><tr><th>Video</th><th>Anbieter / Modell</th><th>Status</th><th>Bilder</th></tr></thead><tbody>
         @foreach (var j in Model.Waiting)
         {
-            <tr><td>@Model.Titles[j.VideoVersionId]<br /><span class="muted">@j.JobId</span></td><td>@j.ProviderId <span class="muted">@j.Model</span></td><td>@j.State<br /><span class="muted">@j.Error</span></td><td>@j.FrameCount</td></tr>
+            <tr><td>@Model.Titles[j.VideoVersionId] @if (Model.OwnVideos.Contains(j.VideoVersionId)) { <a asp-page="/Videos/Ai" asp-route-id="@j.VideoVersionId" asp-route-job="@j.JobId">Analyse öffnen</a> }<br /><span class="muted">@j.JobId</span></td><td>@j.ProviderId <span class="muted">@j.Model</span></td><td>@j.State<br /><span class="muted">@j.Error</span></td><td>@j.FrameCount</td></tr>
         }
         </tbody></table></div>
+        @if (Model.Waiting.Any(j => j.State == AiJobState.FramesReady))
+        {
+            <form method="post" asp-page-handler="SendNow"><button type="submit">Jetzt senden</button></form>
+        }
     }
 </section>
 
@@ -38,7 +42,7 @@
         {
             var job = Model.Jobs.GetValueOrDefault(item.JobId);
             <tr>
-                <td>@Model.Titles[item.VideoVersionId]</td>
+                <td>@Model.Titles[item.VideoVersionId] @if (Model.OwnVideos.Contains(item.VideoVersionId)) { <br /><a asp-page="/Videos/Ai" asp-route-id="@item.VideoVersionId" asp-route-job="@item.JobId">Analyse öffnen</a> }</td>
                 <td><span class="muted">@item.JobId</span></td>
                 <td>@item.RequestIds.Count (@(item.Stage == 0 ? "Bilder" : "Zusammenfassung"))</td>
                 <td>@(job?.State.ToString() ?? "verworfen")<br /><span class="muted">@job?.Error</span></td>

@@ -4,7 +4,9 @@
 
 - Optionale Analyse ausgewählter Einzelbilder (Gemini, OpenAI, Azure AI Foundry, macOS-Agent, Mock), standardmäßig aus.
 - Modell, Azure-Ziel und API-Schlüssel auf der Adminseite pflegbar (Schlüssel verschlüsselt, nur Eingabe).
-- Batch-Protokoll mit Wiederanlauf, Batch-Monitor und JSON-Download.
+- Batch-Protokoll mit Wiederanlauf, Batch-Monitor (mit „Jetzt senden“) und JSON-Download.
+- Schrittweiser Status mit Fortschritt; Bildextraktion vor wartenden Konvertierungen; Videotitel und Links in der Auftragsliste.
+- Ausgabe-Tokens standardmäßig 4000, nachdem eine Gemini-Antwort bei 1500 abgeschnitten wurde.
 - Datenschutzprofile je Video, Budgets mit Reservierung, bearbeitbarer Preiskatalog, Adminseite, CSV/JSON-Export.
 - Worker/Tray 1.2.0: neuer Auftragstyp `frames` mit begrenztem Range-Lesen.
 - Umstieg und Rückweg: `doc/RELEASE-0.2.0.md`. Von den echten Anbietern ist nur Gemini gelaufen; der Apple-Agent ist nicht getestet.

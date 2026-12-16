@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -9,8 +10,11 @@ namespace RetroVideoPortal.Web.Pages.Admin;
 
 public sealed record ProviderRow(IVideoAiProvider Provider, AiProviderCapabilities Capabilities, AiPrice? Price, int Active, int Waiting);
 
-public sealed class AiModel(AiAnalysisService analysis, AiSettingsStore settings, AiPriceCatalog prices, AiBudget budget, AiProviderConfiguration providerConfiguration) : PageModel
+public sealed class AiModel(AiAnalysisService analysis, AiSettingsStore settings, AiPriceCatalog prices, AiBudget budget, AiProviderConfiguration providerConfiguration, IPortalStore store) : PageModel
 {
+    public Dictionary<string, VideoVersion?> Videos { get; } = [];
+    /// <summary>Die Analyseseite zeigt nur eigene Videos; nur dorthin wird verlinkt.</summary>
+    public bool IsOwn(string ownerId) => ownerId == User.FindFirstValue(ClaimTypes.NameIdentifier);
     public AiProviderConfiguration ProviderConfiguration => providerConfiguration;
     public AiAnalysisSettings Settings => settings.Current;
     public IReadOnlyList<ProviderRow> Providers { get; private set; } = [];
@@ -21,6 +25,8 @@ public sealed class AiModel(AiAnalysisService analysis, AiSettingsStore settings
     public async Task OnGetAsync(CancellationToken ct)
     {
         Jobs = await analysis.ListAsync(ct);
+        foreach (var id in Jobs.Take(100).Select(j => j.VideoVersionId).Distinct())
+            Videos[id] = await store.GetVideoByIdAsync(id, ct);
         Ledger = await budget.CurrentAsync(ct);
         PriceJson = prices.Export();
         var rows = new List<ProviderRow>();

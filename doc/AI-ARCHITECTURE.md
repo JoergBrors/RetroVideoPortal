@@ -21,6 +21,8 @@ flowchart LR
 | Extraktion, Range-Proxy | `Transcoder/FrameExtraction.cs`, `RangeProxy.cs` |
 | Oberfläche, Agent-API | `Web/Pages/{Videos,Admin}/Ai`, `Web/VideoAnalysisWeb.cs` |
 
+Je Batch führt der Dienst ein JSON-Protokoll im Container `ai-analysis` (`AiAnalysisService.Batches.cs`); es trägt Wiederanlauf und Batch-Monitor.
+
 Ein Hintergrunddienst prüft alle 10 Sekunden. Zustandswechsel laufen über ETags; eigene Lease-Felder je KI-Auftrag gibt es nicht. Ausgelegt ist der Dienst für **eine** Portalinstanz.
 
 `IVideoAiProvider` kapselt nur den Transport (Senden, Status, Abbrechen, Aufräumen, Fähigkeiten, Verbindungstest). Kostenschätzung, Prompts und Ergebnisprüfung liegen anbieterunabhängig im Dienst.

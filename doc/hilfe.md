@@ -10,7 +10,8 @@ Die Bildschirmfotos stammen aus einer lokalen Demo-Installation mit künstlichen
 - [6. Video empfangen](#6-video-empfangen)
 - [7. Videokonvertierung verwalten](#7-videokonvertierung-verwalten-admin)
 - [8. Zusätzlichen Rechner als Worker einbinden](#8-zusätzlichen-rechner-als-worker-einbinden)
-- [9. Probleme lösen](#9-probleme-lösen)
+- [9. KI-Videoanalyse](#9-ki-videoanalyse-optional)
+- [10. Probleme lösen](#10-probleme-lösen)
 
 ## 1. Installieren und starten
 
@@ -169,7 +170,28 @@ Das Tray-Symbol zeigt den Zustand (grün bereit, blau arbeitet, gelb angehalten,
 
 Mehr Einzelheiten: [Worker-Anleitung](worker.md).
 
-## 9. Probleme lösen
+## 9. KI-Videoanalyse (optional)
+
+Sie ist zunächst aus. Cloudanbieter erhalten ausgewählte Einzelbilder und können Geld kosten.
+
+**Admin, einmalig** (Menü *KI-Videoanalyse*):
+
+![KI-Administration](hilfe/bilder/21-ki-administration.png)
+
+1. *Modelle und Schlüssel*: Schlüssel des Anbieters eintragen und speichern.
+2. *Einstellungen*: „KI-Analyse aktivieren“, Anbieter ankreuzen, für Cloudanbieter „Cloud-Verarbeitung erlauben“, „Ausgabe-Tokens“ 4000, Budget prüfen, speichern.
+
+**Je Video** (*Videos → KI-Analyse*):
+
+1. Datenschutzprofil wählen und speichern. „Privat“ (Vorgabe) lässt nur lokale Anbieter zu.
+2. „Analyse starten“. Der Stand wird angezeigt; Cloudaufträge dauern oft 10 bis 20 Minuten.
+3. Vorschläge prüfen, gewünschte Felder ankreuzen und übernehmen.
+
+![KI-Ergebnis](hilfe/bilder/22-ki-ergebnis.png)
+
+Im *Batch-Monitor* kann der Admin wartende Aufträge mit „Jetzt senden“ sofort abschicken. Mehr: [KI-Videoanalyse](AI-VIDEO-ANALYSIS.md) · [Fehlersuche](AI-TROUBLESHOOTING.md).
+
+## 10. Probleme lösen
 
 | Problem | Prüfen |
 | --- | --- |
