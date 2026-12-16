@@ -18,6 +18,8 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // Mit Befehl (z. B. "run") ohne Symbol und ohne Konsolenfenster arbeiten.
+        if (args.Length > 0) return Cli.RunAsync(args).GetAwaiter().GetResult();
         if (OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("DISPLAY") is not { Length: > 0 }
             && Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") is not { Length: > 0 })
             return Cli.RunAsync(["run", "--notify"]).GetAwaiter().GetResult();
@@ -32,7 +34,9 @@ internal sealed class TrayApp : Application
     private const int JobLines = 4;
     private readonly WorkerActivity _activity = new();
     private readonly CancellationTokenSource _stop = new();
-    private readonly NativeMenuItem _headline = Info(), _totals = Info(), _last = Info(), _machine = Info();
+    private readonly NativeMenuItem _headline = Info(), _totals = Info(), _last = Info(), _machine = Info(), _sha = Info();
+    private readonly NativeMenuItem _statistics = new("Statistik") { Menu = new NativeMenu() };
+    private readonly NativeMenuItem[] _lines = [.. Enumerable.Range(0, 14).Select(_ => Info())];
     private readonly NativeMenuItem[] _jobs = [.. Enumerable.Range(0, JobLines).Select(_ => Info())];
     private readonly NativeMenuItem _pause = new("Anhalten (keine neuen Aufträge)");
     private readonly Dictionary<uint, WindowIcon> _icons = [];
@@ -50,7 +54,12 @@ internal sealed class TrayApp : Application
         foreach (var job in _jobs) menu.Items.Add(job);
         menu.Items.Add(_totals);
         menu.Items.Add(_last);
+        foreach (var line in _lines) _statistics.Menu!.Items.Add(line);
+        menu.Items.Add(_statistics);
+        menu.Items.Add(new NativeMenuItemSeparator());
         menu.Items.Add(_machine);
+        menu.Items.Add(_sha);
+        menu.Items.Add(Action("SHA-256 kopieren", () => _ = CopyHashAsync()));
         menu.Items.Add(new NativeMenuItemSeparator());
         menu.Items.Add(_pause);
         menu.Items.Add(Action("Portal öffnen", () => Open(_portal)));
@@ -103,7 +112,14 @@ internal sealed class TrayApp : Application
         _totals.Header = fresh ? $"Fertig: {state!.Completed} · Fehlgeschlagen: {state.Failed} · Encoder: {state.Encoders}" : " ";
         _last.IsVisible = fresh && state!.LastEvent.Length > 0;
         if (_last.IsVisible) _last.Header = $"Zuletzt: {state!.LastEvent}";
-        _machine.Header = $"Speicher des Prozesses: {Process.GetCurrentProcess().WorkingSet64 / 1048576} MB";
+        _machine.Header = $"Version {BuildInfo.Version} · Speicher {Process.GetCurrentProcess().WorkingSet64 / 1048576} MB";
+        _sha.Header = BuildInfo.Sha256.Length > 0 ? $"SHA-256 {BuildInfo.Sha256[..16]}…" : "SHA-256 nicht verfügbar";
+        var lines = fresh ? state!.Statistics(DateTimeOffset.UtcNow).Concat(state.Recent).ToList() : [];
+        for (var i = 0; i < _lines.Length; i++)
+        {
+            _lines[i].IsVisible = i < lines.Count;
+            if (i < lines.Count) _lines[i].Header = lines[i];
+        }
         _pause.IsEnabled = !monitoring && _startProblem is null;
         _pause.Header = _activity.Paused ? "Fortsetzen" : "Anhalten (keine neuen Aufträge)";
 
@@ -136,6 +152,15 @@ internal sealed class TrayApp : Application
         bitmap.Save(png);
         png.Position = 0;
         return _icons[argb] = new WindowIcon(png);
+    }
+
+    // Die Zwischenablage braucht in Avalonia ein Fenster; ein unsichtbar kleines genügt für den Moment.
+    private static async Task CopyHashAsync()
+    {
+        var window = new Window { Width = 1, Height = 1, ShowInTaskbar = false, SystemDecorations = SystemDecorations.None, Opacity = 0 };
+        window.Show();
+        if (window.Clipboard is { } clipboard) await clipboard.SetTextAsync(BuildInfo.Sha256);
+        window.Close();
     }
 
     private static NativeMenuItem Action(string text, Action run)

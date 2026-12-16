@@ -9,6 +9,27 @@ public sealed record JobStatus(string JobId, string Type, string Phase, int Perc
 public sealed record WorkerSnapshot(string Name, string Portal, bool Connected, string Problem, bool Paused, string Encoders,
     int Completed, int Failed, string LastEvent, IReadOnlyList<JobStatus> Jobs, DateTimeOffset UpdatedUtc)
 {
+    public DateTimeOffset StartedUtc { get; init; }
+    public double JobSeconds { get; init; }
+    public double VideoSeconds { get; init; }
+    public IReadOnlyList<string> Recent { get; init; } = [];
+    public RetroVideoPortal.Core.WorkerMetrics? Metrics { get; init; }
+
+    /// <summary>Zeilen für die Statistik im Tray und in "status"; nur gemessene Werte.</summary>
+    public IReadOnlyList<string> Statistics(DateTimeOffset now)
+    {
+        var lines = new List<string> { $"Läuft seit {Format((int)(now - StartedUtc).TotalSeconds)}", $"Aufträge: {Completed} fertig, {Failed} fehlgeschlagen" };
+        if (Completed + Failed > 0) lines.Add($"Arbeitszeit {Format((int)JobSeconds)}, im Mittel {Format((int)(JobSeconds / (Completed + Failed)))} je Auftrag");
+        if (VideoSeconds > 0 && JobSeconds > 0) lines.Add($"Verarbeitet {Format((int)VideoSeconds)} Video, {VideoSeconds / JobSeconds:0.0}× Echtzeit über den ganzen Auftrag");
+        if (Metrics is { } m)
+        {
+            lines.Add($"CPU {(m.CpuPercent is { } cpu ? $"{cpu:0} %" : "n/v")} ({m.Cores} Kerne)");
+            if (m is { MemoryTotalMb: { } total, MemoryAvailableMb: { } free }) lines.Add($"RAM {(total - free) / 1024.0:0.0} von {total / 1024.0:0.0} GB belegt");
+            if (m.DiskFreeGb is { } disk) lines.Add($"Platte frei {disk} GB, Cache {(m.CacheMb is { } cache ? $"{cache:0} MB" : "n/v")}");
+        }
+        return lines;
+    }
+
     public string Headline => !Connected ? "Keine Verbindung zum Portal" : Problem.Length > 0 ? $"Problem: {Problem}"
         : Jobs.Count > 0 ? $"Konvertiert {Jobs.Count} Auftrag/Aufträge" : Paused ? "Angehalten" : "Bereit, wartet auf Aufträge";
 
@@ -46,6 +67,10 @@ public sealed class WorkerActivity
     private readonly Dictionary<string, Running> _jobs = [];
     private string _name = "", _portal = "", _problem = "", _encoders = "", _last = "";
     private bool _connected;
+    private readonly DateTimeOffset _startedUtc = DateTimeOffset.UtcNow;
+    private double _jobSeconds, _videoSeconds;
+    private readonly List<string> _recent = [];
+    private RetroVideoPortal.Core.WorkerMetrics? _sample;
     private int _completed, _failed;
     private volatile bool _paused;
 
@@ -64,6 +89,8 @@ public sealed class WorkerActivity
         if (changed) Notify?.Invoke("retroVideoPortal Worker", connected ? "Mit dem Portal verbunden." : "Verbindung zum Portal verloren oder abgelehnt.");
     }
 
+    public void Sampled(RetroVideoPortal.Core.WorkerMetrics? metrics) { lock (_gate) _sample = metrics; }
+
     public void JobStarted(string id, string type) { lock (_gate) _jobs[id] = new Running { Type = type }; }
 
     public void JobUpdate(string id, string phase, int percent, string detail, double? durationSeconds)
@@ -80,7 +107,13 @@ public sealed class WorkerActivity
     {
         lock (_gate)
         {
-            _jobs.Remove(id);
+            if (_jobs.Remove(id, out var job))
+            {
+                _jobSeconds += Stopwatch.GetElapsedTime(job.Started).TotalSeconds;
+                if (success) _videoSeconds += job.Duration ?? 0;
+            }
+            _recent.Insert(0, $"{DateTime.Now:HH:mm} {(success ? "✓" : "✗")} {message}");
+            if (_recent.Count > 5) _recent.RemoveAt(5);
             if (success) _completed++; else _failed++;
             _last = message;
         }
@@ -105,7 +138,8 @@ public sealed class WorkerActivity
                 var (speed, rest) = encoding ? Estimate(x.Value.Percent, x.Value.Duration, Stopwatch.GetElapsedTime(x.Value.EncodingStarted!.Value)) : (null, null);
                 return new JobStatus(x.Key, x.Value.Type, x.Value.Phase, x.Value.Percent, x.Value.Detail, (int)Stopwatch.GetElapsedTime(x.Value.Started).TotalSeconds, rest, speed);
             }).ToList();
-            return new(_name, _portal, _connected, _problem, _paused, _encoders, _completed, _failed, _last, jobs, DateTimeOffset.UtcNow);
+            return new(_name, _portal, _connected, _problem, _paused, _encoders, _completed, _failed, _last, jobs, DateTimeOffset.UtcNow)
+                { StartedUtc = _startedUtc, JobSeconds = _jobSeconds, VideoSeconds = _videoSeconds, Recent = [.. _recent], Metrics = _sample };
         }
     }
 

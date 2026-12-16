@@ -134,10 +134,11 @@ public static class Cli
     private static async Task<int> StatusAsync(string configPath)
     {
         if (Load(configPath) is not var (config, identities)) return 1;
-        Console.WriteLine($"Version        {Version()}\nPortal         {config.PortalUrl}\nWorker         {config.Name} ({config.WorkerId})\nKonfiguration  {configPath}");
+        Console.WriteLine($"Version        {BuildInfo.Version}\nSHA-256        {BuildInfo.Sha256}\nPortal         {config.PortalUrl}\nWorker         {config.Name} ({config.WorkerId})\nKonfiguration  {configPath}");
         if (WorkerActivity.Read(WorkerActivity.StatusPath) is { } live && live.UpdatedUtc > DateTimeOffset.UtcNow.AddSeconds(-10))
         {
             Console.WriteLine($"Läuft          {live.Headline}; fertig {live.Completed}, fehlgeschlagen {live.Failed}");
+            foreach (var line in live.Statistics(DateTimeOffset.UtcNow)) Console.WriteLine($"  {line}");
             foreach (var job in live.Jobs) Console.WriteLine($"  {WorkerSnapshot.Describe(job)}\n    {job.Detail}");
         }
         else Console.WriteLine("Läuft          nein");
@@ -166,7 +167,7 @@ public static class Cli
         foreach (var (name, path) in new[] { ("ffmpeg", Tools.Ffmpeg), ("ffprobe", Tools.Ffprobe) })
             try
             {
-                var info = new ProcessStartInfo(path, "-version") { RedirectStandardOutput = true, RedirectStandardError = true };
+                var info = new ProcessStartInfo(path, "-version") { CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
                 using var process = Process.Start(info)!;
                 var first = (await process.StandardOutput.ReadLineAsync()) ?? "";
                 await process.WaitForExitAsync();

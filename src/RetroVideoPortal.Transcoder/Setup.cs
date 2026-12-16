@@ -97,8 +97,6 @@ public static class Setup
 
         var mode = Ask(OperatingSystem.IsMacOS() ? "Als Programm in der Menüleiste betreiben?" : "Als Symbol im Infobereich (Tray) betreiben?", true)
             ? AgentMode.Tray : AgentMode.Background;
-        if (mode == AgentMode.Background && OperatingSystem.IsWindows())
-            Console.WriteLine("Hinweis: Ohne Tray öffnet Windows beim Start ein Konsolenfenster.");
         var paths = InstallPaths.For(mode);
         var program = Install(mode, paths.BinDirectory);
         if (program is null) return 1;
@@ -138,7 +136,7 @@ public static class Setup
                 }
                 catch (IOException) { throw new IOException($"{target} ist in Benutzung. Das Tray beenden und erneut versuchen."); }
                 if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-                return mode == AgentMode.Tray ? target : cli;
+                return Launcher(mode, target, cli);
             }
         var tray = FindTray(Path.GetDirectoryName(running)!, suffix);
         if (tray is null && mode == AgentMode.Background) return cli;
@@ -149,8 +147,11 @@ public static class Setup
             if (File.Exists(path)) tray = path; else Console.WriteLine("Datei nicht gefunden.");
         }
         Copy(tray, target);
-        return mode == AgentMode.Tray ? target : cli;
+        return Launcher(mode, target, cli);
     }
+
+    // Windows: auch der Hintergrundbetrieb startet über das Tray-Programm ("run"), weil es kein Konsolenfenster öffnet.
+    private static string Launcher(AgentMode mode, string tray, string cli) => mode == AgentMode.Tray || OperatingSystem.IsWindows() ? tray : cli;
 
     /// <summary>Sucht neben dem laufenden Programm, auch unter dem Downloadnamen (rvp-worker-tray-win-x64.exe, "… (1).exe").</summary>
     public static string? FindTray(string directory, string suffix) =>

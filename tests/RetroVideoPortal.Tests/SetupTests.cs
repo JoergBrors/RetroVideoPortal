@@ -46,3 +46,26 @@ public sealed class SetupTests
         Assert.NotNull(Setup.FindTray(directory, ".exe"));
     }
 }
+
+public sealed class BuildInfoTests
+{
+    [Fact]
+    public void VersionKeepsAShortCommit()
+    {
+        Assert.Equal("1.1.0+abcdef1", BuildInfo.Short("1.1.0+abcdef1234567890"));
+        Assert.Equal("1.1.0", BuildInfo.Short("1.1.0"));
+    }
+
+    [Fact]
+    public void StatisticsOnlyShowMeasuredValues()
+    {
+        var activity = new WorkerActivity();
+        Assert.DoesNotContain(activity.Snapshot().Statistics(DateTimeOffset.UtcNow), x => x.StartsWith("CPU") || x.StartsWith("Verarbeitet"));
+        activity.JobStarted("a", "hls");
+        activity.JobUpdate("a", "EncodingHls", 50, "", 60);
+        activity.JobFinished("a", true, "fertig");
+        var snapshot = activity.Snapshot();
+        Assert.Equal(60, snapshot.VideoSeconds);
+        Assert.Single(snapshot.Recent);
+    }
+}

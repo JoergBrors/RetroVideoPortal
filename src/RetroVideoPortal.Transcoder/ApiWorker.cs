@@ -93,7 +93,9 @@ public sealed partial class ApiWorker(Uri portal, IIdentityStore identities, str
         {
             try
             {
-                using var response = await SendAsync("heartbeat", new { platform = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, version = "1", encoders = string.Join(',', _working), name = _name, metrics = _metrics?.Sample() with { Problem = _problem } }, ct);
+                var sample = _metrics is null ? null : _metrics.Sample() with { Problem = _problem };
+                Activity.Sampled(sample);
+                using var response = await SendAsync("heartbeat", new { platform = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, version = BuildInfo.Report, encoders = string.Join(',', _working), name = _name, metrics = sample }, ct);
                 Activity.Connection(response?.IsSuccessStatusCode == true);
                 // Für den Container-Healthcheck.
                 if (response?.IsSuccessStatusCode == true)

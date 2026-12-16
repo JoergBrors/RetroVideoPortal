@@ -1,5 +1,12 @@
 # Changelog
 
+## Unveröffentlicht — Agent 1.1.0: fensterlos, Version mit SHA, Statistik
+
+- Keine Konsolenfenster mehr: ffmpeg/ffprobe starten versteckt; der Hintergrundbetrieb unter Windows läuft über das fensterlose Programm. Sichtbar bleibt nur die Einrichtung.
+- Version (mit Commit) und SHA-256 des Pakets in Tray, `status` und Adminseite, dort mit Vergleich zum Download.
+- Tray: Untermenü „Statistik“ (Laufzeit, Aufträge, Arbeitszeit, verarbeitetes Video, Systemwerte, letzte Aufträge).
+- Nicht geprüft: Tray-Menü und Fensterverhalten visuell.
+
 ## Unveröffentlicht — Kommandozeile im Benutzer-PATH
 
 - `setup` installiert immer beide Programme und macht `rvp-worker` für den Benutzer aufrufbar; `--remove` nimmt den Eintrag zurück.

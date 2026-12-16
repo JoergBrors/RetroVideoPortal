@@ -142,7 +142,7 @@ public static class Conversion
     private static async Task<string> RunAsync(string program, string[] arguments, CancellationToken ct, Action<double>? progress = null, string? workingDirectory = null)
     {
         if (progress is not null) arguments = ["-progress", "pipe:1", "-nostats", .. arguments];
-        var info = new ProcessStartInfo(program) { RedirectStandardOutput = true, RedirectStandardError = true };
+        var info = new ProcessStartInfo(program) { CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         if (workingDirectory is not null) info.WorkingDirectory = workingDirectory;
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         using var process = Process.Start(info)!;

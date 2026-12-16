@@ -129,7 +129,19 @@
                     var state = w.Revoked ? "widerrufen" : !w.Enabled ? "deaktiviert" : w.Draining ? "läuft aus" : w.SecretHash.Length == 0 ? "nicht registriert" : TranscodeStatistics.IsOnline(w, Model.Now) ? "online" : "offline";
                     <tr>
                         <td>@w.Name</td><td>@(w.IsLocal ? "lokal" : "extern")</td><td class="@(state == "online" ? "ok" : state is "widerrufen" or "offline" ? "bad" : "")">@state</td>
-                        <td>@(w.Platform.Length > 0 ? w.Platform : "–")</td><td>@(w.Encoders.Length > 0 ? w.Encoders : "–")</td><td>@(w.BenchmarkScore > 0 ? $"{w.BenchmarkScore:0.0}× Echtzeit (gemessen)" : "–")</td>
+                        <td>@(w.Platform.Length > 0 ? w.Platform : "–")
+                        @if (w.Version.Length > 1)
+                        {
+                            var parts = w.Version.Split(" sha256:");
+                            var latest = Model.AgentPackages.FirstOrDefault(x => x.Rid == w.Platform);
+                            <br /><span class="muted">Version @parts[0]</span>
+                            if (parts.Length == 2 && parts[1].Length >= 16)
+                            {
+                                <br /><code title="@parts[1]">sha256 @parts[1][..16]…</code>
+                                if (latest is not null) { <br /><span class="@(latest.Sha256 == parts[1] ? "ok" : "bad")">@(latest.Sha256 == parts[1] ? "aktuelles Paket" : "weicht vom Download ab")</span> }
+                            }
+                        }
+                        </td><td>@(w.Encoders.Length > 0 ? w.Encoders : "–")</td><td>@(w.BenchmarkScore > 0 ? $"{w.BenchmarkScore:0.0}× Echtzeit (gemessen)" : "–")</td>
                         <td>@if (w.Metrics is { } m && TranscodeStatistics.IsOnline(w, Model.Now))
                             {
                                 @if (m.Problem is { } problem) { <span class="bad">Achtung: @problem</span><br /> }
