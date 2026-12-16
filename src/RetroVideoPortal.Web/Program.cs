@@ -571,6 +571,13 @@ app.MapPost("/api/playback/{shareId}/{sessionId}/renew", async (string shareId, 
     catch (InvalidOperationException) { return Results.StatusCode(StatusCodes.Status410Gone); }
 }).AllowAnonymous().RequireRateLimiting("playback-telemetry");
 
+// Prüfsummen der Agent-Dateien schon beim Start im Hintergrund berechnen, damit die Workerseite nicht darauf wartet.
+_ = Task.Run(() =>
+{
+    try { app.Services.GetRequiredService<AgentDownloads>().List(); }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { app.Logger.LogWarning("Agent-Dateien nicht lesbar: {ErrorType}", e.GetType().Name); }
+});
+
 app.Run();
 
 static async Task<bool> IsUploaderAsync(HttpContext context, UserManager<PortalUser> users)

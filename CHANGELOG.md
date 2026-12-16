@@ -1,5 +1,10 @@
 # Changelog
 
+## Unveröffentlicht — Workerseite schneller beim ersten Aufruf
+
+- Die Prüfsummen der Agent-Dateien werden beim Portalstart im Hintergrund berechnet (gemessen: je Datei rund 0,9 s im Container).
+- Bei nicht erreichbaren Workern wird eine alte Versionsangabe als „Stand des letzten Kontakts“ gekennzeichnet.
+
 ## Unveröffentlicht — Agent 1.1.1
 
 - Fehler behoben: Dem Tray fehlte das Avalonia-Design, dadurch erschien unter Windows kein Kontextmenü (also auch kein „Beenden“).

@@ -130,7 +130,7 @@
                     <tr>
                         <td>@w.Name</td><td>@(w.IsLocal ? "lokal" : "extern")</td><td class="@(state == "online" ? "ok" : state is "widerrufen" or "offline" ? "bad" : "")">@state</td>
                         <td>@(w.Platform.Length > 0 ? w.Platform : "–")
-                        @if (w.Version == "1") { <br /><span class="bad">alter Agent ohne Versionsangabe</span> }
+                        @if (w.Version == "1") { <br /><span class="@(TranscodeStatistics.IsOnline(w, Model.Now) ? "bad" : "muted")">@(TranscodeStatistics.IsOnline(w, Model.Now) ? "alter Agent ohne Versionsangabe" : "Version unbekannt (Stand des letzten Kontakts)")</span> }
                         @if (w.Version.Length > 1)
                         {
                             var parts = w.Version.Split(" sha256:");
