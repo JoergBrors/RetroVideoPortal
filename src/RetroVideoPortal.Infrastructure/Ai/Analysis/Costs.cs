@@ -17,6 +17,7 @@ public sealed class AiPriceCatalog(string? file)
     [
         new("openai", "gpt-6-luna", "Batch", 0.05m, 0.25m, Verified, Verified, "https://developers.openai.com/api/docs/pricing"),
         new("gemini", "gemini-3.1-flash-lite", "Batch", 0.125m, 0.75m, Verified, Verified, "https://ai.google.dev/gemini-api/docs/pricing"),
+        new("xai", "grok-4.7", "Batch", 1.60m, 4.80m, Verified, Verified, "https://docs.grok.com/developers/pricing"),
         new("mock", "mock-1", "Batch", 0m, 0m, Verified, Verified, "intern")
     ];
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };

@@ -15,9 +15,10 @@ public sealed partial class AiProviderConfiguration
     {
         ["gemini"] = ["Model"],
         ["openai"] = ["Model"],
+        ["xai"] = ["Model"],
         ["azure"] = ["Endpoint", "Deployment", "Model", "UseEntra", "DeploymentType", "DataZone"]
     };
-    private static readonly Dictionary<string, string> Section = new() { ["gemini"] = "Gemini", ["openai"] = "OpenAI", ["azure"] = "Azure" };
+    private static readonly Dictionary<string, string> Section = new() { ["gemini"] = "Gemini", ["openai"] = "OpenAI", ["xai"] = "Xai", ["azure"] = "Azure" };
 
     private readonly string _file;
     private readonly IDataProtector _protector;

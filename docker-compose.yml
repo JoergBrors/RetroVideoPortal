@@ -65,6 +65,8 @@ services:
       RateLimiting__AiDescription__WindowSeconds: ${RATE_LIMIT_AI_DESCRIPTION_WINDOW_SECONDS:-60}
       AiProviders__Gemini__ApiKey: ${GEMINI_API_KEY:-}
       AiProviders__Gemini__Model: ${GEMINI_MODEL:-}
+      AiProviders__Xai__ApiKey: ${XAI_API_KEY:-}
+      AiProviders__Xai__Model: ${XAI_MODEL:-}
       AiProviders__OpenAI__ApiKey: ${OPENAI_API_KEY:-}
       AiProviders__OpenAI__Model: ${OPENAI_ANALYSIS_MODEL:-}
       AiProviders__Azure__Endpoint: ${AZURE_AI_ENDPOINT:-}

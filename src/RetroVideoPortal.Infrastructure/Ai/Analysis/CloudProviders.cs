@@ -234,6 +234,144 @@ public sealed class AzureFoundryBatchProvider(HttpClient http, IConfiguration co
     }
 }
 
+/// <summary>
+/// xAI Grok Batch API (api.x.ai/v1): Batch anlegen, Anfragen einzeln hinzufügen, Status und Ergebnisse abfragen.
+/// Fester Ziel-Host; Fehlertexte des Anbieters werden nicht weitergereicht. Das Bildformat (image_url im Chat-Format)
+/// ist in der xAI-Dokumentation für Batches nicht ausdrücklich belegt und wird beim ersten Lauf geprüft.
+/// </summary>
+public sealed class XaiBatchProvider(HttpClient http, IConfiguration configuration) : IVideoAiProvider
+{
+    private static readonly Uri Base = new("https://api.x.ai/v1/");
+    public string ProviderId => "xai";
+    public string DisplayName => "xAI Grok";
+    private string? Key => configuration["AiProviders:Xai:ApiKey"]?.Trim();
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(Key);
+    public AiProviderTarget Target => new(configuration["AiProviders:Xai:Model"] is { Length: > 0 } m ? m : "grok-4.7", "", "US", false, false, "Batch", 1100);
+
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, HttpContent? content, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(method, new Uri(Base, path)) { Content = content };
+        request.Headers.Authorization = new("Bearer", Key);
+        return await http.SendAsync(request, ct);
+    }
+
+    // 25 MB je Anfrage laut Dokumentation: 16 Bilder bleiben deutlich darunter.
+    public Task<AiProviderCapabilities> GetCapabilitiesAsync(CancellationToken ct) => Task.FromResult(new AiProviderCapabilities(
+        true, true, true, false, false, true, true, true, false, false, 16, 20L * 1024 * 1024, 500_000, 8000, ["image/jpeg"], [Target.Model]));
+
+    public async Task<AiProviderHealth> CheckHealthAsync(CancellationToken ct)
+    {
+        if (!IsConfigured) return new(false, "Nicht konfiguriert (Schlüssel fehlt).", DateTimeOffset.UtcNow);
+        try
+        {
+            using var response = await SendAsync(HttpMethod.Get, "models", null, ct);
+            return new(response.IsSuccessStatusCode, response.IsSuccessStatusCode ? "Erreichbar und angemeldet." : $"Antwort {(int)response.StatusCode}.", DateTimeOffset.UtcNow);
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { return new(false, e.GetType().Name, DateTimeOffset.UtcNow); }
+    }
+
+    public static object RequestBody(AiRequest request, string model)
+    {
+        var content = new List<object> { new { type = "text", text = request.Prompt } };
+        foreach (var image in request.Images)
+        {
+            content.Add(new { type = "text", text = $"Bild {image.FrameId} bei {image.TimestampSeconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} s:" });
+            content.Add(new { type = "image_url", image_url = new { url = "data:image/jpeg;base64," + Convert.ToBase64String(image.Jpeg) } });
+        }
+        return new { chat_get_completion = new Dictionary<string, object>
+        {
+            ["model"] = model, ["messages"] = new[] { new { role = "user", content } },
+            ["max_completion_tokens"] = request.MaxOutputTokens, ["response_format"] = new { type = "json_object" }
+        } };
+    }
+
+    public async Task<AiBatchReference> SubmitAsync(IReadOnlyList<AiRequest> requests, CancellationToken ct)
+    {
+        string id;
+        try
+        {
+            using var create = await SendAsync(HttpMethod.Post, "batches", JsonContent.Create(new { name = "rvp-analysis" }), ct);
+            ProviderHttp.ThrowIfRejected(create);
+            id = (await ProviderHttp.ReadAsync(create, ct)).GetProperty("batch_id").GetString()!;
+        }
+        // Ein leerer Batch kostet nichts.
+        catch (Exception e) when (e is HttpRequestException or JsonException or KeyNotFoundException) { throw new AiNotSubmittedException("Batch konnte nicht angelegt werden."); }
+
+        var added = 0;
+        try
+        {
+            foreach (var request in requests)
+            {
+                using var add = await SendAsync(HttpMethod.Post, $"batches/{Uri.EscapeDataString(id)}/requests",
+                    JsonContent.Create(new { batch_requests = new[] { new { batch_request_id = request.Id, batch_request = RequestBody(request, Target.Model) } } }), ct);
+                ProviderHttp.ThrowIfRejected(add);
+                add.EnsureSuccessStatusCode();
+                added++;
+            }
+        }
+        catch (Exception e) when (e is AiNotSubmittedException or HttpRequestException)
+        {
+            // Teilweise angelegt: abbrechen, damit nichts halb verarbeitet wird; erst dann ist ein neuer Versuch sicher.
+            try { await CancelAsync(new(id), CancellationToken.None); } catch (Exception c) when (c is HttpRequestException or TaskCanceledException) { }
+            throw e as AiNotSubmittedException ?? new AiNotSubmittedException("Anfragen konnten nicht hinzugefügt werden.");
+        }
+        return new(id, "n:" + added);
+    }
+
+    public async Task<AiBatchStatus> GetStatusAsync(AiBatchReference batch, CancellationToken ct)
+    {
+        var path = "batches/" + Uri.EscapeDataString(batch.BatchId);
+        using var response = await SendAsync(HttpMethod.Get, path, null, ct);
+        if (response.StatusCode == HttpStatusCode.NotFound) return new(AiBatchState.Failed, []);
+        var root = await ProviderHttp.ReadAsync(response, ct);
+        long Count(string name) => ProviderHttp.Number(root, "state", name);
+        var expected = batch.Files.Split(',').FirstOrDefault(f => f.StartsWith("n:", StringComparison.Ordinal)) is { } n && long.TryParse(n[2..], out var e) ? e : 0;
+        if (Count("num_pending") > 0 || Count("num_requests") == 0 || Count("num_requests") < expected) return new(AiBatchState.Running, []);
+
+        var responses = new List<AiResponse>();
+        string? token = null;
+        do
+        {
+            using var page = await SendAsync(HttpMethod.Get, $"{path}/results?limit=1000" + (token is null ? "" : "&pagination_token=" + Uri.EscapeDataString(token)), null, ct);
+            var body = await ProviderHttp.ReadAsync(page, ct);
+            if (body.TryGetProperty("results", out var results) && results.ValueKind == JsonValueKind.Array)
+                foreach (var item in results.EnumerateArray()) responses.Add(Parse(item));
+            token = ProviderHttp.Text(body, "pagination_token") is { Length: > 0 } t ? t : null;
+        } while (token is not null);
+
+        var state = responses.Any(r => r.Text is { Length: > 0 }) ? AiBatchState.Completed
+            : Count("num_cancelled") > 0 && Count("num_success") == 0 ? AiBatchState.Cancelled : AiBatchState.Completed;
+        return new(state, responses);
+    }
+
+    private static AiResponse Parse(JsonElement item)
+    {
+        var id = ProviderHttp.Text(item, "batch_request_id") ?? "";
+        var result = item.TryGetProperty("batch_result", out var r) ? r : default;
+        var completion = result.ValueKind == JsonValueKind.Object && result.TryGetProperty("response", out var resp) && resp.TryGetProperty("chat_get_completion", out var c) ? c : default;
+        string? text = null;
+        string finish = "";
+        if (completion.ValueKind == JsonValueKind.Object && completion.TryGetProperty("choices", out var choices) && choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0)
+        {
+            text = ProviderHttp.Text(choices[0], "message", "content");
+            finish = ProviderHttp.Text(choices[0], "finish_reason") ?? "";
+        }
+        // Annahme (nicht belegt): Denk-Tokens stehen getrennt und werden wie Ausgabe abgerechnet.
+        var output = ProviderHttp.Number(completion, "usage", "completion_tokens") + ProviderHttp.Number(completion, "usage", "completion_tokens_details", "reasoning_tokens");
+        var error = result.ValueKind == JsonValueKind.Object && result.TryGetProperty("error", out _) ? "Anbieter meldet einen Fehler" : "";
+        return new(id, text, ProviderHttp.Number(completion, "usage", "prompt_tokens"), output,
+            string.IsNullOrEmpty(text) ? "RequestFailed: " + (error.Length > 0 ? error : finish.Length > 0 ? "finishReason " + finish : "keine Antwort") : "");
+    }
+
+    public async Task CancelAsync(AiBatchReference batch, CancellationToken ct)
+    {
+        using var _ = await SendAsync(HttpMethod.Post, $"batches/{Uri.EscapeDataString(batch.BatchId)}:cancel", null, ct);
+    }
+
+    /// <summary>Die Dokumentation nennt keine Löschfunktion für Batches; es gibt nichts zu bereinigen.</summary>
+    public Task CleanupAsync(AiBatchReference batch, CancellationToken ct) => Task.CompletedTask;
+}
+
 /// <summary>Gemini Batch API (v1beta): Inline bis 15 MB, sonst JSONL über die File API.</summary>
 public sealed class GeminiBatchProvider(HttpClient http, IConfiguration configuration) : IVideoAiProvider
 {
@@ -344,7 +482,7 @@ public sealed class GeminiBatchProvider(HttpClient http, IConfiguration configur
                 using var document = JsonDocument.Parse(line);
                 var item = document.RootElement;
                 if (ProviderHttp.Text(item, "key") is { } key)
-                    responses.Add(Parse(key, item.TryGetProperty("response", out var inner) ? inner : item));
+                    responses.Add(Parse(key, item.TryGetProperty("response", out var inner) ? inner : item, item));
             }
         }
         else if (container.ValueKind == JsonValueKind.Object && container.TryGetProperty("inlinedResponses", out var inlined))
@@ -355,13 +493,13 @@ public sealed class GeminiBatchProvider(HttpClient http, IConfiguration configur
             {
                 var key = ProviderHttp.Text(item, "metadata", "key") ?? (index < keys.Length ? keys[index] : null);
                 index++;
-                if (key is not null) responses.Add(Parse(key, item.TryGetProperty("response", out var inner) ? inner : default));
+                if (key is not null) responses.Add(Parse(key, item.TryGetProperty("response", out var inner) ? inner : default, item));
             }
         }
         return new(state, responses);
     }
 
-    private static AiResponse Parse(string key, JsonElement response)
+    private static AiResponse Parse(string key, JsonElement response, JsonElement item = default)
     {
         string? text = null;
         if (response.ValueKind == JsonValueKind.Object && response.TryGetProperty("candidates", out var candidates) && candidates.GetArrayLength() > 0 &&
@@ -369,7 +507,19 @@ public sealed class GeminiBatchProvider(HttpClient http, IConfiguration configur
             text = string.Concat(parts.EnumerateArray().Select(p => ProviderHttp.Text(p, "text")));
         return new(key, text, ProviderHttp.Number(response, "usageMetadata", "promptTokenCount"),
             ProviderHttp.Number(response, "usageMetadata", "candidatesTokenCount") + ProviderHttp.Number(response, "usageMetadata", "thoughtsTokenCount"),
-            string.IsNullOrEmpty(text) ? "RequestFailed" : "");
+            string.IsNullOrEmpty(text) ? "RequestFailed: " + Reason(response, item) : "");
+    }
+
+    /// <summary>Kurzer Grund einer leeren Antwort aus Fehlerobjekt, Blockierung oder Abbruchgrund (nur feste Felder, kein Modelltext).</summary>
+    private static string Reason(JsonElement response, JsonElement item)
+    {
+        var parts = new List<string>();
+        if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
+            parts.Add($"error {ProviderHttp.Number(error, "code")} {(ProviderHttp.Text(error, "message") is { } m ? m[..Math.Min(150, m.Length)] : "")}".Trim());
+        if (ProviderHttp.Text(response, "promptFeedback", "blockReason") is { } block) parts.Add("blockReason " + block);
+        if (response.ValueKind == JsonValueKind.Object && response.TryGetProperty("candidates", out var c) && c.ValueKind == JsonValueKind.Array && c.GetArrayLength() > 0
+            && ProviderHttp.Text(c[0], "finishReason") is { } finish) parts.Add("finishReason " + finish);
+        return parts.Count > 0 ? string.Join(", ", parts) : "keine Kandidaten";
     }
 
     public async Task CancelAsync(AiBatchReference batch, CancellationToken ct)

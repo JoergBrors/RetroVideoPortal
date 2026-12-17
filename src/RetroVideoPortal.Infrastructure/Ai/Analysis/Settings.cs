@@ -14,7 +14,7 @@ public sealed record AiAnalysisSettings
     public bool AutoAnalyze { get; init; }
     public string[] EnabledProviders { get; init; } = [];
     /// <summary>Reihenfolge für „BestQuality“.</summary>
-    public string[] QualityRanking { get; init; } = ["azure", "openai", "gemini", "apple", "mock"];
+    public string[] QualityRanking { get; init; } = ["azure", "openai", "gemini", "xai", "apple", "mock"];
     public string Language { get; init; } = "de-DE";
     public AnalysisProfile Profile { get; init; } = AnalysisProfile.Standard;
     public int MaxFrames { get; init; } = 480;

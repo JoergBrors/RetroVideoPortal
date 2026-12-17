@@ -61,6 +61,7 @@ public sealed partial class AiAnalysisService(
             ProviderStrategy.GoogleOnly => result.Where(p => p.ProviderId == "gemini"),
             ProviderStrategy.OpenAIOnly => result.Where(p => p.ProviderId == "openai"),
             ProviderStrategy.AzureOnly => result.Where(p => p.ProviderId == "azure"),
+            ProviderStrategy.XaiOnly => result.Where(p => p.ProviderId == "xai"),
             ProviderStrategy.AppleOnly => result.Where(p => p.ProviderId == "apple"),
             ProviderStrategy.Manual => [],
             _ => result.OrderBy(Rank)
@@ -430,7 +431,7 @@ public sealed partial class AiAnalysisService(
                     await UpdateAsync(job.JobId, j => j with
                     {
                         State = provider.Target.IsLocal ? AiJobState.LocalProcessing : AiJobState.BatchSubmitted, BatchId = reference.BatchId,
-                        BatchFiles = reference.Files, Requests = requests.Count, NextAttemptUtc = Now, Attempt = 0, Error = "",
+                        BatchFiles = reference.Files, Requests = requests.Count, NextAttemptUtc = Now, Error = "",
                         InputBytes = j.InputBytes + requests.Sum(r => r.Images.Sum(i => (long)i.Jpeg.Length) + r.Prompt.Length)
                     }, ct);
                 running++;
@@ -546,7 +547,28 @@ public sealed partial class AiAnalysisService(
         var usable = mine.Where(r => r.Text is { Length: > 0 }).ToArray();
         if (usable.Length == 0)
         {
-            await FinishAsync(job, status.State == AiBatchState.Expired ? AiJobState.Expired : AiJobState.Failed, $"Keine Antwort im Stapel ({status.State}).", cost, ct);
+            var why = string.Join("; ", mine.Select(r => r.Error).Where(e => e.Length > 0).Distinct().Take(3));
+            var reason = $"Keine Antwort im Stapel ({status.State}){(why.Length > 0 ? ": " + why : "")}.";
+            // Vom Anbieter inhaltlich blockiert: eine Wiederholung liefert dasselbe Ergebnis und kostet nur Geld.
+            if (why.Contains("blockReason", StringComparison.Ordinal))
+            {
+                await FinishAsync(job, AiJobState.Failed, $"Der Anbieter hat die Bilder aus inhaltlichen Gründen blockiert ({why.Replace("RequestFailed: ", "")}). " +
+                    "Keine Wiederholung. Mit einem anderen Anbieter oder lokal erneut analysieren; die Sicherheitsprüfung des Anbieters lässt sich nicht umgehen.", cost, ct);
+                return;
+            }
+            if (job.Attempt < settings.Current.MaxRetries)
+            {
+                // Die Bilder bleiben erhalten: neuer Versuch mit Wartezeit; die Reservierung bleibt bestehen und wird beim Abschluss verrechnet.
+                var wait = TimeSpan.FromSeconds(60 * Math.Pow(2, job.Attempt) + Random.Shared.Next(30));
+                await UpdateAsync(job.JobId, j => j with
+                {
+                    State = AiJobState.RetryScheduled, Attempt = j.Attempt + 1, NextAttemptUtc = Now + wait, BatchId = "", BatchFiles = "",
+                    Error = $"{reason} Neuer Versuch {j.Attempt + 1} von {settings.Current.MaxRetries} geplant."
+                }, ct);
+                logger.LogWarning("AiAnalysis.EmptyBatchRetry Job {JobId} Attempt {Attempt}", job.JobId, job.Attempt + 1);
+                return;
+            }
+            await FinishAsync(job, status.State == AiBatchState.Expired ? AiJobState.Expired : AiJobState.Failed, reason + " Alle Versuche verbraucht.", cost, ct);
             return;
         }
         var extraction = await ExtractionAsync(job, ct);

@@ -7,7 +7,7 @@ public enum AiJobState
 }
 
 public enum PrivacyProfile { LocalOnly, Private, EURestricted, Standard, Public }
-public enum ProviderStrategy { Disabled, LocalOnly, LocalFirst, LowestCost, BestQuality, GoogleOnly, OpenAIOnly, AzureOnly, AppleOnly, Manual }
+public enum ProviderStrategy { Disabled, LocalOnly, LocalFirst, LowestCost, BestQuality, GoogleOnly, OpenAIOnly, AzureOnly, AppleOnly, Manual, XaiOnly }
 public enum AnalysisProfile { Economy, Standard, Detailed }
 
 public sealed record AiFrame(string Id, double TimestampSeconds, int Bytes, int Width, int Height, string Sha256, string Reason, string Blob);

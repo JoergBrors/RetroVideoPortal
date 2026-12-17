@@ -46,6 +46,7 @@ public static class VideoAnalysisWeb
         services.AddSingleton(sp => new AiProviderConfiguration(configuration, Path.Combine(dataDirectory, "ai-providers.json"), sp.GetRequiredService<IDataProtectionProvider>()));
         static IConfiguration Effective(IServiceProvider sp) => sp.GetRequiredService<AiProviderConfiguration>().Configuration;
         services.AddSingleton<IVideoAiProvider>(sp => new GeminiBatchProvider(Client(), Effective(sp)));
+        services.AddSingleton<IVideoAiProvider>(sp => new XaiBatchProvider(Client(), Effective(sp)));
         services.AddSingleton<IVideoAiProvider>(sp => new OpenAiBatchProvider(Client(), Effective(sp)));
         services.AddSingleton<IVideoAiProvider>(sp => new AzureFoundryBatchProvider(Client(), Effective(sp), () => sp.GetRequiredService<AzureStorageIdentityService>().CreateCredential()));
         services.AddSingleton<AppleAgentProvider>();
