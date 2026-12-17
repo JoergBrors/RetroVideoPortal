@@ -40,6 +40,12 @@ public sealed class AiBatchesModel(AiAnalysisService analysis, IPortalStore stor
         return RedirectToPage();
     }
 
+    public async Task<IActionResult> OnPostCheckAsync(string jobId)
+    {
+        TempData["AiBatch"] = await analysis.CheckNowAsync(jobId ?? "", CancellationToken.None);
+        return RedirectToPage();
+    }
+
     public async Task<IActionResult> OnPostLinkAsync(string key, string providerBatchId, CancellationToken ct)
     {
         TempData["AiBatch"] = await analysis.LinkBatchAsync(key ?? "", providerBatchId ?? "", ct);

@@ -53,6 +53,10 @@ public sealed class AiModel(IPortalStore store, AiAnalysisService analysis) : Pa
     public Task<IActionResult> OnPostPrivacyAsync(string id, PrivacyProfile privacy, CancellationToken ct) =>
         ActAsync(id, v => Enum.IsDefined(privacy) ? analysis.SetPrivacyAsync(v, privacy, ct) : Task.CompletedTask, ct);
 
+    public Task<IActionResult> OnPostCheckAsync(string id, string jobId, CancellationToken ct) =>
+        // Ohne Abbruch durch den Browser: die Abfrage sortiert gegebenenfalls Ergebnisse ein.
+        ActAsync(id, async v => { if (await OwnJobAsync(v, jobId, ct)) TempData["AiMessage"] = await analysis.CheckNowAsync(jobId, CancellationToken.None); }, ct);
+
     public Task<IActionResult> OnPostCancelAsync(string id, string jobId, CancellationToken ct) =>
         ActAsync(id, async v => { if (await OwnJobAsync(v, jobId, ct)) await analysis.CancelAsync(jobId, ct); }, ct);
 

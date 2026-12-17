@@ -11,6 +11,8 @@
 ## Protokoll, Wiederanlauf, Monitor
 Je Batch liegt im Container `ai-analysis` ein Protokoll `batches/<Zeit-ID>.json` (Aufträge, Anfrage-IDs, Anbieter-ID), geschrieben **vor** dem Senden. Abgeholte Antworten werden in `batch-results/` gesichert, bevor sie einsortiert werden; die geprüften Ergebnisse liegen je Auftrag unter `results/<JobId>.json`. Nach einem Neustart werden Aufträge über das Protokoll wieder angehängt. Fehlt die Anbieter-ID (`Uncertain`), kann der Admin die beim Anbieter nachgesehene ID zuordnen, ohne erneut zu senden.
 
+**Jetzt beim Anbieter abfragen** (Analyseseite und Monitor) zieht die nächste Statusabfrage vor, höchstens alle 10 Sekunden.
+
 Mit **Jetzt senden** überspringt der Admin dort die Sammelzeit für bereitliegende Aufträge.
 
 Der **Batch-Monitor** (*KI-Videoanalyse → Batch-Monitor*) zeigt wartende Aufträge, die Aufträge je Batch und bietet Batch- und Ergebnis-JSON zum Download. Protokolle bleiben dauerhaft; beim Verwerfen eines Auftrags oder Löschen eines Videos werden dessen Antworten entfernt. Ein Batch wird bei etwa 100 MB Bilddaten geteilt. Vor dieser Funktion gesendete Aufträge haben kein Protokoll und werden wie bisher abgeholt.

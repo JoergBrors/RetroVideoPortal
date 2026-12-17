@@ -50,6 +50,10 @@
             </tr>
         }
         </tbody></table></div>
+        @if (batch.Items.FirstOrDefault(i => Model.Jobs.GetValueOrDefault(i.JobId) is { } j && j.BatchId == batch.ProviderBatchId && j.State is AiJobState.BatchSubmitted or AiJobState.LocalProcessing) is { } open)
+        {
+            <form method="post" asp-page-handler="Check"><input type="hidden" name="jobId" value="@open.JobId" /><button type="submit">Jetzt beim Anbieter abfragen</button></form>
+        }
         @if (batch.State == AiBatchPhase.Uncertain)
         {
             <form method="post" asp-page-handler="Link">

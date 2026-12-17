@@ -71,10 +71,13 @@ public sealed partial class AiAnalysisService(
     private AiPrice? Price(IVideoAiProvider p) =>
         prices.Find(p.ProviderId, p.Target.Model, p.Target.ExecutionMode, DateOnly.FromDateTime(Now.UtcDateTime));
 
+    /// <summary>Ausgabelimit je Anfrage: Einstellung als Untergrenze, wächst mit der Bildanzahl (Obergrenze 16000).</summary>
+    private int OutputLimit(int frames) => Math.Min(16000, Math.Max(settings.Current.MaxOutputTokens, 1500 + frames * 60));
+
     public AiCostEstimate Estimate(IVideoAiProvider provider, int frames, int groupSize)
     {
         var groups = Math.Max(1, (int)Math.Ceiling(frames / (double)Math.Max(1, groupSize)));
-        var max = settings.Current.MaxOutputTokens;
+        var max = OutputLimit(Math.Min(frames, Math.Max(1, groupSize)));
         long input = frames * (long)provider.Target.ImageTokens + groups * 700L + (groups > 1 ? 700 + groups * (long)max : 0);
         long output = (long)max * (groups + (groups > 1 ? 1 : 0));
         if (provider.Target.IsLocal) return new(0, input, output, "Lokale Verarbeitung ohne API-Kosten (Energie und Hardware nicht erfasst).");
@@ -264,6 +267,18 @@ public sealed partial class AiAnalysisService(
         finally { _tick.Release(); }
     }
 
+    /// <summary>Fragt den Stapel eines Auftrags sofort ab, höchstens alle 10 Sekunden.</summary>
+    public async Task<string> CheckNowAsync(string jobId, CancellationToken ct)
+    {
+        if (await jobs.GetAsync(jobId, ct) is not { Value: { State: AiJobState.BatchSubmitted or AiJobState.LocalProcessing } job })
+            return "Der Auftrag wartet derzeit auf keinen Anbieter.";
+        if (Now - (job.UpdatedUtc ?? job.CreatedUtc) < TimeSpan.FromSeconds(10)) return "Gerade erst abgefragt, bitte kurz warten.";
+        foreach (var other in (await ListAsync(ct)).Where(j => j.BatchId == job.BatchId && j.State == job.State))
+            await UpdateAsync(other.JobId, j => j with { NextAttemptUtc = Now }, ct);
+        await TickAsync(ct);
+        return (await jobs.GetAsync(jobId, ct))?.Value.State == job.State ? "Abgefragt: Der Anbieter arbeitet noch." : "Abgefragt: Es gibt einen neuen Stand.";
+    }
+
     private async Task<AiAnalysisJob?> UpdateAsync(string jobId, Func<AiAnalysisJob, AiAnalysisJob> change, CancellationToken ct)
     {
         for (var attempt = 0; attempt < 5; attempt++)
@@ -353,7 +368,7 @@ public sealed partial class AiAnalysisService(
                 if ((bytes += data.Length) > 150L * 1024 * 1024) throw new InvalidDataException("Die Bilder sind zusammen zu groß.");
                 images.Add(new(frame.Id, frame.TimestampSeconds, data));
             }
-            requests.Add(new($"{job.JobId}-g{g}", groups.Length == 1 ? AiPrompts.Full(job.Language) : AiPrompts.Group(job.Language), images, max));
+            requests.Add(new($"{job.JobId}-g{g}", groups.Length == 1 ? AiPrompts.Full(job.Language) : AiPrompts.Group(job.Language), images, OutputLimit(images.Count)));
         }
         return (requests, estimate.Usd);
     }
@@ -547,9 +562,10 @@ public sealed partial class AiAnalysisService(
         var metadata = new AiAnalysisMetadata(job.ProviderId, job.Model, job.Deployment,
             job.ProviderId == "apple" ? "Apple Vision + lokales Textmodell (keine direkte Bildanalyse)" : $"{provider.Target.ExecutionMode} multimodal",
             job.FrameCount, job.VideoDurationSeconds, job.Profile.ToString(), AiPrompts.Version, Now, input, output, cost, provider.Target.IsLocal);
+        var limit = OutputLimit(job.Stage == 1 ? 0 : Math.Min(job.FrameCount, Math.Max(1, (await provider.GetCapabilitiesAsync(ct)).MaximumImagesPerRequest)));
         var result = ResultValidator.Parse(usable[0].Text, job.VideoVersionId, job.Language, job.VideoDurationSeconds, frameIds, metadata);
-        if (result is null) { await FinishAsync(job, AiJobState.ReviewRequired, usable[0].OutputTokens >= settings.Current.MaxOutputTokens * 0.95
-            ? $"Die Antwort wurde am Limit von {settings.Current.MaxOutputTokens} Ausgabe-Tokens abgeschnitten und verworfen. Wert in den Einstellungen erhöhen und erneut analysieren."
+        if (result is null) { await FinishAsync(job, AiJobState.ReviewRequired, usable[0].OutputTokens >= limit * 0.95
+            ? $"Die Antwort wurde am Limit von {limit} Ausgabe-Tokens abgeschnitten und verworfen. Wert in den Einstellungen erhöhen und erneut analysieren."
             : "Die Antwort war kein gültiges Ergebnis und wurde verworfen.", cost, ct); return; }
         if (manifest is not null) result = result with { AnalysisLimitations = [.. result.AnalysisLimitations, .. manifest.Limitations] };
         if (mine.Length < job.Requests && job.Stage == 0) result = result with { AnalysisLimitations = [.. result.AnalysisLimitations, "Nicht alle Teilanfragen wurden beantwortet."] };

@@ -60,6 +60,10 @@
             @((job.CompletedUtc ?? job.CreatedUtc).ToString("u"))</p>
         @if (!job.IsFinished)
         {
+            if (job.State is AiJobState.BatchSubmitted or AiJobState.LocalProcessing)
+            {
+                <form method="post" asp-page-handler="Check" asp-route-id="@Model.Video.Id"><input type="hidden" name="jobId" value="@job.JobId" /><button type="submit">Jetzt beim Anbieter abfragen</button></form>
+            }
             <form method="post" asp-page-handler="Cancel" asp-route-id="@Model.Video.Id"><input type="hidden" name="jobId" value="@job.JobId" /><button type="submit">Analyse abbrechen</button></form>
             <p><a asp-page="/Videos/Ai" asp-route-id="@Model.Video.Id">Status aktualisieren</a> <span class="muted">(automatisch alle 10 Sekunden)</span></p>
             <meta http-equiv="refresh" content="10" />
