@@ -352,7 +352,7 @@ public sealed partial class AiAnalysisService(
             var parts = new StringBuilder();
             foreach (var name in (await files.ListAsync($"partial/{job.JobId}/", ct)).Order(StringComparer.Ordinal))
                 parts.AppendLine(await files.ReadAsync(name, ct));
-            return ([new($"{job.JobId}-s", AiPrompts.Summary(job.Language, parts.ToString()), [], max)], estimate.Usd);
+            return ([new($"{job.JobId}-s", AiPrompts.Summary(job.Language, parts.ToString()), [], OutputLimit(job.FrameCount))], estimate.Usd);
         }
         var extraction = await ExtractionAsync(job, ct);
         if (await ManifestAsync(extraction, ct) is not { } manifest) throw new InvalidDataException("Einzelbilder fehlen.");
@@ -555,7 +555,7 @@ public sealed partial class AiAnalysisService(
 
         if (job.Stage == 0 && job.Requests > 1)
         {
-            for (var i = 0; i < usable.Length; i++) await files.WriteAsync($"partial/{job.JobId}/{i:000}", usable[i].Text![..Math.Min(8000, usable[i].Text!.Length)], ct);
+            for (var i = 0; i < usable.Length; i++) await files.WriteAsync($"partial/{job.JobId}/{i:000}", usable[i].Text![..Math.Min(30000, usable[i].Text!.Length)], ct);
             await UpdateAsync(job.JobId, j => j with { Stage = 1, State = AiJobState.FramesReady, BatchId = "", BatchFiles = "", NextAttemptUtc = null }, ct);
             return;
         }

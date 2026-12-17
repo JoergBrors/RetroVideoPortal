@@ -7,7 +7,7 @@ namespace RetroVideoPortal.Infrastructure.Ai.Analysis;
 
 public static class AiPrompts
 {
-    public const string Version = "1.1";
+    public const string Version = "1.2";
     public const string SchemaVersion = "1.0";
 
     private const string Rules =
@@ -21,12 +21,13 @@ public static class AiPrompts
         "suggestedTitle, shortDescription, longDescription, socialDescription (Strings); keywords, categories, genres, visibleObjects, " +
         "visibleLocations, visibleText, contentHints, analysisLimitations (String-Arrays); scenes (Array aus {startSeconds, endSeconds, " +
         "description, evidenceFrameIds}); suggestedThumbnailTimestamp (Zahl oder null). " +
-        "Fasse dich knapp: höchstens 12 Szenen (ähnliche zusammenfassen), je Liste höchstens 15 Einträge.";
+        "Gliedere das Video in viele kurze Szenen: Jeder Wechsel von Ort, Motiv oder Tätigkeit beginnt eine neue Szene, eine Szene umfasst nur wenige aufeinanderfolgende Bilder (etwa 2 bis 5) und höchstens ein paar Minuten; " +
+        "bis zu 40 Szenen, je Szene ein kurzer Satz. Je Liste höchstens 15 Einträge.";
 
     public static string Full(string language) => Rules + Format(language);
     public static string Group(string language) => Rules + "Dies ist ein Ausschnitt des Videos. " + Format(language);
     public static string Summary(string language, string parts) =>
-        Rules + "Fasse die folgenden Teilanalysen (chronologisch) zu einer Gesamtanalyse zusammen. " + Format(language) +
+        Rules + "Fasse die folgenden Teilanalysen (chronologisch) zu einer Gesamtanalyse zusammen; übernimm dabei die Szenen der Teilanalysen in ihrer feinen Gliederung und fasse sie nicht zusammen. " + Format(language) +
         "\n<teilanalysen>\n" + parts.Replace("</teilanalysen>", "") + "\n</teilanalysen>";
 }
 
